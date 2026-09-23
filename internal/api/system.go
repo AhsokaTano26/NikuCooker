@@ -48,9 +48,25 @@ func (s *Server) getSystem(w http.ResponseWriter, r *http.Request) {
 	s.fillCounts(ctx, &overview.Counts)
 	s.fillWorker(ctx, &overview.Worker)
 	s.fillRuntime(&overview.Runtime, host.GPU)
+	s.fillMedia(ctx, &overview.Media)
 	s.fillStats(host, &overview.Stats)
 
 	s.respond(w, http.StatusOK, overview)
+}
+
+func (s *Server) fillMedia(ctx context.Context, view *mediaView) {
+	view.Source = s.app.Media.Source()
+	view.FFmpeg = s.app.Media.FFmpegPath()
+	view.FFprobe = s.app.Media.FFprobePath()
+
+	capabilities, err := s.app.Media.Capabilities(ctx)
+	if err != nil {
+		view.Error = err.Error()
+		return
+	}
+	view.Version = capabilities.Version
+	view.CanBurnSubtitles = capabilities.CanBurnSubtitles()
+	view.VideoEncoder = capabilities.RecommendedVideoEncoder()
 }
 
 // fillRuntime reports the state of the provisioned AI environment.

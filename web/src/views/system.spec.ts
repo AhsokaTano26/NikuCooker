@@ -50,6 +50,14 @@ function payload(cuda: Partial<CudaView>): Partial<SystemOverview> {
         ...cuda,
       },
     },
+    media: {
+      source: 'bundled',
+      ffmpeg: '/opt/nikucooker/ffmpeg',
+      ffprobe: '/opt/nikucooker/ffprobe',
+      version: '6.1.1-static',
+      can_burn_subtitles: true,
+      video_encoder: 'h264_videotoolbox',
+    },
     features: { path_source: false, max_upload_bytes: 0, config_path: '', config_file_exists: false },
     stats: {
       cpu: { cores: 1, usage_percent: null },
@@ -131,5 +139,24 @@ describe('the GPU choice on the system page', () => {
     await clickInstall(wrapper)
 
     expect(provisionRuntime).toHaveBeenCalledWith(true)
+  })
+})
+
+describe('the media tools on the system page', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    overview.mockReset()
+    provisionRuntime.mockReset()
+  })
+
+  it('explains the bundled FFmpeg and its usable capabilities', async () => {
+    const wrapper = await system({ available: false, reason_code: 'no_gpu' })
+    const text = wrapper.text()
+
+    expect(text).toContain('随程序提供')
+    expect(text).toContain('FFmpeg 版本')
+    expect(text).toContain('6.1.1-static')
+    expect(text).toContain('可烧录硬字幕')
+    expect(text).toContain('h264_videotoolbox')
   })
 })

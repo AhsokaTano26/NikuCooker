@@ -755,6 +755,7 @@ func (a *App) buildWorker(ctx context.Context) (*worker.Pool, error) {
 		Python:           python,
 		Args:             args,
 		Dir:              dir,
+		Env:              a.workerEnvironment(),
 		SchemaDigest:     digest,
 		CodeRevision:     a.codeRevision,
 		StartupTimeout:   a.Config().Worker.StartupTimeout,
@@ -763,6 +764,10 @@ func (a *App) buildWorker(ctx context.Context) (*worker.Pool, error) {
 		StallTimeout:     a.Config().Worker.StallTimeout,
 		Log:              a.log,
 	}, a.Config().Worker.PoolSize), nil
+}
+
+func (a *App) workerEnvironment() []string {
+	return platform.PrependPath(a.environ, filepath.Dir(a.Media.FFmpegPath()))
 }
 
 // InvalidateWorker forgets the resolved worker and AI directory.

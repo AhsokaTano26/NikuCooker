@@ -103,9 +103,21 @@ type systemOverview struct {
 	Counts  systemCounts `json:"counts"`
 	Worker  workerView   `json:"worker"`
 	Runtime runtimeView  `json:"runtime"`
+	Media   mediaView    `json:"media"`
 	Stats   systemStats  `json:"stats"`
 
 	Features systemFeatures `json:"features"`
+}
+
+// mediaView reports the exact tools the pipeline will execute.
+type mediaView struct {
+	Source           string `json:"source"`
+	FFmpeg           string `json:"ffmpeg"`
+	FFprobe          string `json:"ffprobe"`
+	Version          string `json:"version,omitempty"`
+	CanBurnSubtitles bool   `json:"can_burn_subtitles"`
+	VideoEncoder     string `json:"video_encoder,omitempty"`
+	Error            string `json:"error,omitempty"`
 }
 
 // runtimeView is the state of the provisioned Python environment.

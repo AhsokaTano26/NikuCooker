@@ -6,7 +6,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/AhsokaTano26/NikuCooker/internal/media"
 )
 
 // fakeInterpreter writes a stand-in that reports whether it can import the
@@ -148,5 +151,29 @@ func TestAnUnrunCheckIsNotAMissingEnvironment(t *testing.T) {
 	}
 	if status.NeedsInstall() {
 		t.Error("an unfinished check was reported as needing an install")
+	}
+}
+
+func TestWorkerEnvironmentPrefersTheResolvedFFmpegDirectory(t *testing.T) {
+	application := appWithAIDir(t, aiDirWithPackage(t))
+	application.environ = []string{"PATH=/system/bin", "LANG=zh_CN.UTF-8"}
+
+	toolDir := t.TempDir()
+	service, err := media.New(media.Options{
+		FFmpegPath:  filepath.Join(toolDir, "ffmpeg"),
+		FFprobePath: filepath.Join(toolDir, "ffprobe"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	application.Media = service
+
+	environ := application.workerEnvironment()
+	prefix := "PATH=" + toolDir + string(os.PathListSeparator)
+	if len(environ) == 0 || !strings.HasPrefix(environ[0], prefix) {
+		t.Fatalf("worker environment = %v, want PATH beginning %q", environ, prefix)
+	}
+	if len(environ) != 2 || environ[1] != "LANG=zh_CN.UTF-8" {
+		t.Fatalf("worker environment lost unrelated entries: %v", environ)
 	}
 }

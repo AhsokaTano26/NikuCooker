@@ -238,8 +238,19 @@ export interface SystemOverview {
     loaded_models: LoadedModel[]
   }
   runtime: RuntimeView
+  media: MediaRuntime
   stats: SystemStats
   features: SystemFeatures
+}
+
+export interface MediaRuntime {
+  source: 'bundled' | 'configured' | 'path'
+  ffmpeg: string
+  ffprobe: string
+  version?: string
+  can_burn_subtitles: boolean
+  video_encoder?: string
+  error?: string
 }
 
 /** The steps an install goes through, in order. */

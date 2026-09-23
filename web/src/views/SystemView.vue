@@ -27,6 +27,13 @@ watch(() => events.resyncCount, overview.run)
 const worker = computed(() => overview.data.value?.worker)
 const stats = computed(() => overview.data.value?.stats)
 const runtime = computed(() => overview.data.value?.runtime)
+const media = computed(() => overview.data.value?.media)
+
+const MEDIA_SOURCE_LABEL: Record<string, string> = {
+  bundled: '随程序提供',
+  configured: '自定义路径',
+  path: '系统 PATH',
+}
 
 /**
  * Whether the environment card has anything useful to say.
@@ -194,6 +201,51 @@ async function shutdown(): Promise<void> {
             <dd class="tabular-nums">{{ Math.floor((overview.data.value?.uptime_s ?? 0) / 60) }} 分钟</dd>
           </div>
         </dl>
+      </section>
+
+      <section class="rounded border border-line bg-surface-raised p-4">
+        <h2 class="text-sm font-medium text-ink-muted">媒体工具</h2>
+        <dl class="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+          <div class="flex justify-between gap-4">
+            <dt class="text-ink-muted">来源</dt>
+            <dd>{{ media ? (MEDIA_SOURCE_LABEL[media.source] ?? media.source) : '—' }}</dd>
+          </div>
+          <div class="flex justify-between gap-4">
+            <dt class="text-ink-muted">FFmpeg 版本</dt>
+            <dd class="font-mono text-xs">{{ media?.version || '—' }}</dd>
+          </div>
+          <div class="flex justify-between gap-4">
+            <dt class="text-ink-muted">硬字幕</dt>
+            <dd :class="media && !media.can_burn_subtitles ? 'text-status-warn' : ''">
+              {{ media?.can_burn_subtitles ? '可烧录硬字幕' : '不可烧录，仍可导出软字幕' }}
+            </dd>
+          </div>
+          <div class="flex justify-between gap-4">
+            <dt class="text-ink-muted">视频编码器</dt>
+            <dd class="font-mono text-xs">{{ media?.video_encoder || '—' }}</dd>
+          </div>
+        </dl>
+
+        <p
+          v-if="media?.error"
+          class="mt-3 rounded border border-status-warn/40 bg-surface p-3 text-xs text-status-warn"
+        >
+          无法读取 FFmpeg 能力：{{ media.error }}
+        </p>
+
+        <details v-if="media" class="mt-3 border-t border-line pt-3 text-xs">
+          <summary class="cursor-pointer text-ink-muted">查看工具路径</summary>
+          <dl class="mt-2 space-y-2">
+            <div>
+              <dt class="text-ink-faint">ffmpeg</dt>
+              <dd class="break-all font-mono">{{ media.ffmpeg }}</dd>
+            </div>
+            <div>
+              <dt class="text-ink-faint">ffprobe</dt>
+              <dd class="break-all font-mono">{{ media.ffprobe }}</dd>
+            </div>
+          </dl>
+        </details>
       </section>
 
       <section class="rounded border border-line bg-surface-raised p-4">

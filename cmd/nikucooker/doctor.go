@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -110,7 +111,7 @@ func runChecks(cmd *cobra.Command, g *globals) []check {
 		checks = append(checks, check{
 			Name: "configuration", Status: "fail",
 			Detail: err.Error(),
-			Fix:    "fix the configuration, or pass --config with a path that exists",
+			Fix:    applicationStartupFix(err),
 		})
 		return checks
 	}
@@ -181,18 +182,7 @@ func checkDirectories(app interface{ DataDir() string }) check {
 }
 
 func checkFFmpeg(ctx context.Context, app *app.App) check {
-	service, err := media.New(media.Options{
-		FFmpegPath:  app.Config().Media.FFmpegPath,
-		FFprobePath: app.Config().Media.FFprobePath,
-		Log:         app.Logger(),
-	})
-	if err != nil {
-		return check{
-			Name: "ffmpeg", Status: "fail",
-			Detail: err.Error(),
-			Fix:    "install FFmpeg, or set media.ffmpeg_path and media.ffprobe_path",
-		}
-	}
+	service := app.Media
 
 	caps, err := service.Capabilities(ctx)
 	if err != nil {
@@ -207,10 +197,11 @@ func checkFFmpeg(ctx context.Context, app *app.App) check {
 	// difference between a render taking minutes and taking an hour.
 	encoder := caps.RecommendedVideoEncoder()
 	status := "ok"
-	detail := fmt.Sprintf("%s, encoder %s", caps.Version, encoder)
+	detail := fmt.Sprintf("%s (%s), encoder %s", caps.Version, mediaSourceLabel(service.Source()), encoder)
 	if encoder == "libx264" {
 		status = "warn"
-		detail = fmt.Sprintf("%s, encoder libx264 (software, no hardware encoder found)", caps.Version)
+		detail = fmt.Sprintf("%s (%s), encoder libx264 (software, no hardware encoder found)",
+			caps.Version, mediaSourceLabel(service.Source()))
 	}
 
 	// Whether hard subtitles are possible at all. A build without libass is
@@ -220,11 +211,38 @@ func checkFFmpeg(ctx context.Context, app *app.App) check {
 		return check{
 			Name: "ffmpeg", Status: "warn",
 			Detail: detail + "; no libass, so hard subtitles are unavailable",
-			Fix:    burnFix(caps.Path),
+			Fix:    burnFixForSource(service.Source(), caps.Path),
 		}
 	}
 
 	return check{Name: "ffmpeg", Status: status, Detail: detail + ", can burn subtitles"}
+}
+
+func applicationStartupFix(err error) string {
+	if errors.Is(err, media.ErrToolNotFound) {
+		return "restore or extract the complete release archive first; for a source checkout, install FFmpeg or set media.ffmpeg_path and media.ffprobe_path"
+	}
+	return "fix the configuration, or pass --config with a path that exists"
+}
+
+func mediaSourceLabel(source string) string {
+	switch source {
+	case "bundled":
+		return "bundled with NikuCooker"
+	case "configured":
+		return "configured path"
+	case "path":
+		return "system PATH"
+	default:
+		return source
+	}
+}
+
+func burnFixForSource(source, ffmpegPath string) string {
+	if source == "bundled" {
+		return "the bundled FFmpeg is incomplete; download and extract the release archive again"
+	}
+	return burnFix(ffmpegPath)
 }
 
 // checkSubtitleFont reports a subtitle font this machine cannot resolve.
