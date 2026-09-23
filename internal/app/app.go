@@ -249,11 +249,17 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		return nil, err
 	}
 
+	executableDir := ""
+	if executable, executableErr := os.Executable(); executableErr == nil {
+		executableDir = filepath.Dir(executable)
+	}
+
 	mediaService, err := media.New(media.Options{
-		FFmpegPath:  cfg.Media.FFmpegPath,
-		FFprobePath: cfg.Media.FFprobePath,
-		Timeout:     cfg.Media.Timeout,
-		Log:         opts.Log,
+		FFmpegPath:    cfg.Media.FFmpegPath,
+		FFprobePath:   cfg.Media.FFprobePath,
+		ExecutableDir: executableDir,
+		Timeout:       cfg.Media.Timeout,
+		Log:           opts.Log,
 	})
 	if err != nil {
 		_ = db.Close()

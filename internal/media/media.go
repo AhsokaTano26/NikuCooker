@@ -15,7 +15,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -32,22 +35,29 @@ var (
 
 // Options configures a Service.
 type Options struct {
-	// FFmpegPath and FFprobePath are explicit binaries. Empty means resolve
-	// from PATH.
+	// FFmpegPath and FFprobePath are explicit binaries. Empty means prefer the
+	// copies beside the NikuCooker executable, then fall back to PATH.
 	FFmpegPath  string
 	FFprobePath string
+	// ExecutableDir is the release archive root. Empty disables bundled lookup,
+	// which is useful when the running executable cannot be resolved.
+	ExecutableDir string
 
 	// Timeout bounds a single invocation. Zero means no limit, which is right
 	// for a two-hour transcode and wrong for a probe.
 	Timeout time.Duration
 
 	Log *slog.Logger
+
+	// lookPath is the operating-system boundary for resolution tests.
+	lookPath func(string) (string, error)
 }
 
 // Service runs media commands.
 type Service struct {
 	ffmpeg  string
 	ffprobe string
+	source  string
 	timeout time.Duration
 	log     *slog.Logger
 
@@ -69,11 +79,12 @@ func New(opts Options) (*Service, error) {
 		opts.Log = slog.Default()
 	}
 
-	ffmpeg, err := resolve(opts.FFmpegPath, "ffmpeg")
-	if err != nil {
-		return nil, err
+	lookPath := opts.lookPath
+	if lookPath == nil {
+		lookPath = exec.LookPath
 	}
-	ffprobe, err := resolve(opts.FFprobePath, "ffprobe")
+
+	ffmpeg, ffprobe, source, err := resolveTools(opts, lookPath)
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +92,7 @@ func New(opts Options) (*Service, error) {
 	return &Service{
 		ffmpeg:  ffmpeg,
 		ffprobe: ffprobe,
+		source:  source,
 		timeout: opts.Timeout,
 		log:     opts.Log,
 		run:     defaultRunner,
@@ -95,18 +107,92 @@ func NewWithRunner(run runner, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{ffmpeg: "ffmpeg", ffprobe: "ffprobe", log: log, run: run}
+	return &Service{ffmpeg: "ffmpeg", ffprobe: "ffprobe", source: "path", log: log, run: run}
 }
 
-func resolve(explicit, name string) (string, error) {
+func resolveTools(opts Options, lookPath func(string) (string, error)) (string, string, string, error) {
+	if opts.FFmpegPath != "" || opts.FFprobePath != "" {
+		ffmpeg, err := resolveOne(opts.FFmpegPath, "ffmpeg", opts.ExecutableDir, lookPath)
+		if err != nil {
+			return "", "", "", err
+		}
+		ffprobe, err := resolveOne(opts.FFprobePath, "ffprobe", opts.ExecutableDir, lookPath)
+		if err != nil {
+			return "", "", "", err
+		}
+		return ffmpeg, ffprobe, "configured", nil
+	}
+
+	ffmpegBundled := bundledPath(opts.ExecutableDir, "ffmpeg")
+	ffprobeBundled := bundledPath(opts.ExecutableDir, "ffprobe")
+	ffmpegOK := executableFile(ffmpegBundled)
+	ffprobeOK := executableFile(ffprobeBundled)
+
+	if ffmpegOK && ffprobeOK {
+		return ffmpegBundled, ffprobeBundled, "bundled", nil
+	}
+	if ffmpegOK != ffprobeOK {
+		missing := ffmpegBundled
+		if ffmpegOK {
+			missing = ffprobeBundled
+		}
+		return "", "", "", fmt.Errorf(
+			"%w: the release archive is incomplete; missing executable %s",
+			ErrToolNotFound, missing)
+	}
+
+	ffmpeg, err := resolvePATH("ffmpeg", lookPath, opts.ExecutableDir)
+	if err != nil {
+		return "", "", "", err
+	}
+	ffprobe, err := resolvePATH("ffprobe", lookPath, opts.ExecutableDir)
+	if err != nil {
+		return "", "", "", err
+	}
+	return ffmpeg, ffprobe, "path", nil
+}
+
+func resolveOne(explicit, name, executableDir string, lookPath func(string) (string, error)) (string, error) {
 	if explicit != "" {
 		return explicit, nil
 	}
-	path, err := exec.LookPath(name)
+	if bundled := bundledPath(executableDir, name); executableFile(bundled) {
+		return bundled, nil
+	}
+	return resolvePATH(name, lookPath, executableDir)
+}
+
+func resolvePATH(name string, lookPath func(string) (string, error), executableDir string) (string, error) {
+	path, err := lookPath(name)
 	if err != nil {
-		return "", fmt.Errorf("%w: %s is not on PATH; install FFmpeg, or set the path in the configuration", ErrToolNotFound, name)
+		searched := "PATH"
+		if executableDir != "" {
+			searched = bundledPath(executableDir, name) + " and PATH"
+		}
+		return "", fmt.Errorf("%w: %s was not found in %s; restore the release archive, install FFmpeg, or set its path in configuration", ErrToolNotFound, name, searched)
 	}
 	return path, nil
+}
+
+func bundledPath(dir, name string) string {
+	if dir == "" {
+		return ""
+	}
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(dir, name)
+}
+
+func executableFile(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	return runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0
 }
 
 // defaultRunner executes a command, forwarding stdout and stderr.
@@ -125,6 +211,9 @@ func (s *Service) FFmpegPath() string { return s.ffmpeg }
 
 // FFprobePath reports the resolved binary.
 func (s *Service) FFprobePath() string { return s.ffprobe }
+
+// Source reports which resolution tier supplied the media tools.
+func (s *Service) Source() string { return s.source }
 
 func (s *Service) context(ctx context.Context) (context.Context, context.CancelFunc) {
 	if s.timeout <= 0 {

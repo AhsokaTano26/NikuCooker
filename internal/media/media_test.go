@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -747,15 +748,129 @@ func TestExtractAudioReportsTheFailingCommand(t *testing.T) {
 	}
 }
 
-func TestServiceResolvesMissingTools(t *testing.T) {
-	// A missing FFmpeg must be a named error with a remedy, not a confusing
-	// failure at the first probe.
-	_, err := New(Options{FFmpegPath: filepath.Join(os.TempDir(), "no-such-ffmpeg")})
+func TestServiceResolvesExplicitToolsBeforeEveryOtherSource(t *testing.T) {
+	ffmpeg := filepath.Join(os.TempDir(), "configured-ffmpeg")
+	ffprobe := filepath.Join(os.TempDir(), "configured-ffprobe")
+
+	svc, err := New(Options{
+		FFmpegPath:    ffmpeg,
+		FFprobePath:   ffprobe,
+		ExecutableDir: t.TempDir(),
+		lookPath: func(string) (string, error) {
+			t.Fatal("PATH was consulted despite explicit paths")
+			return "", errors.New("unreachable")
+		},
+	})
 	if err != nil {
-		// An explicit path is trusted; the failure surfaces when it runs. That
-		// is deliberate, so no assertion here beyond it not panicking.
-		t.Skipf("explicit path was validated eagerly: %v", err)
+		t.Fatalf("New: %v", err)
 	}
+	if svc.FFmpegPath() != ffmpeg || svc.FFprobePath() != ffprobe {
+		t.Fatalf("paths = %q, %q; want %q, %q",
+			svc.FFmpegPath(), svc.FFprobePath(), ffmpeg, ffprobe)
+	}
+	if svc.Source() != "configured" {
+		t.Fatalf("source = %q, want configured", svc.Source())
+	}
+}
+
+func TestBundledMediaToolsWinOverPATH(t *testing.T) {
+	dir := t.TempDir()
+	ffmpeg := executableFixture(t, dir, mediaToolName("ffmpeg"))
+	ffprobe := executableFixture(t, dir, mediaToolName("ffprobe"))
+
+	lookups := 0
+	svc, err := New(Options{
+		ExecutableDir: dir,
+		lookPath: func(name string) (string, error) {
+			lookups++
+			return filepath.Join("path", name), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if lookups != 0 {
+		t.Fatalf("PATH was consulted %d times despite a complete bundle", lookups)
+	}
+	if svc.FFmpegPath() != ffmpeg || svc.FFprobePath() != ffprobe {
+		t.Fatalf("paths = %q, %q; want bundled %q, %q",
+			svc.FFmpegPath(), svc.FFprobePath(), ffmpeg, ffprobe)
+	}
+	if svc.Source() != "bundled" {
+		t.Fatalf("source = %q, want bundled", svc.Source())
+	}
+}
+
+func TestServiceResolvesMediaToolsFromPATHWithoutABundle(t *testing.T) {
+	want := map[string]string{
+		"ffmpeg":  filepath.Join("path", mediaToolName("ffmpeg")),
+		"ffprobe": filepath.Join("path", mediaToolName("ffprobe")),
+	}
+	svc, err := New(Options{
+		ExecutableDir: t.TempDir(),
+		lookPath: func(name string) (string, error) {
+			return want[name], nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if svc.FFmpegPath() != want["ffmpeg"] || svc.FFprobePath() != want["ffprobe"] {
+		t.Fatalf("paths = %q, %q; want PATH copies %q, %q",
+			svc.FFmpegPath(), svc.FFprobePath(), want["ffmpeg"], want["ffprobe"])
+	}
+	if svc.Source() != "path" {
+		t.Fatalf("source = %q, want path", svc.Source())
+	}
+}
+
+func TestBundledMediaToolsWorkWithAnEmptyPATH(t *testing.T) {
+	dir := t.TempDir()
+	executableFixture(t, dir, mediaToolName("ffmpeg"))
+	executableFixture(t, dir, mediaToolName("ffprobe"))
+
+	if _, err := New(Options{
+		ExecutableDir: dir,
+		lookPath: func(name string) (string, error) {
+			return "", fmt.Errorf("%s unavailable", name)
+		},
+	}); err != nil {
+		t.Fatalf("a complete bundle required PATH: %v", err)
+	}
+}
+
+func TestBundledMediaRejectsAPartialReleaseArchive(t *testing.T) {
+	dir := t.TempDir()
+	executableFixture(t, dir, mediaToolName("ffmpeg"))
+
+	_, err := New(Options{
+		ExecutableDir: dir,
+		lookPath: func(name string) (string, error) {
+			return filepath.Join("path", name), nil
+		},
+	})
+	if !errors.Is(err, ErrToolNotFound) {
+		t.Fatalf("error = %v, want ErrToolNotFound", err)
+	}
+	if !strings.Contains(err.Error(), mediaToolName("ffprobe")) || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("error does not identify the missing bundled tool and directory: %v", err)
+	}
+}
+
+func mediaToolName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
+func executableFixture(t *testing.T, dir, name string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("fixture"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // ---------------------------------------------------------------------------
