@@ -11,6 +11,9 @@ import (
 )
 
 type releaseConfig struct {
+	Before struct {
+		Hooks []string `yaml:"hooks"`
+	} `yaml:"before"`
 	Changelog struct {
 		Groups []struct {
 			Title  string `yaml:"title"`
@@ -20,6 +23,7 @@ type releaseConfig struct {
 	Release struct {
 		Draft  *bool  `yaml:"draft"`
 		Header string `yaml:"header"`
+		Footer string `yaml:"footer"`
 	} `yaml:"release"`
 }
 
@@ -32,6 +36,96 @@ type releaseWorkflow struct {
 			} `yaml:"steps"`
 		} `yaml:"release"`
 	} `yaml:"jobs"`
+}
+
+func TestReleaseArchivesBundleVerifiedFFmpegForEveryTarget(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", ".goreleaser.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg releaseConfig
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("parse .goreleaser.yaml: %v", err)
+	}
+
+	if !containsString(cfg.Before.Hooks, "./scripts/fetch-ffmpeg.sh") {
+		t.Fatal("GoReleaser does not stage pinned FFmpeg assets before packaging")
+	}
+
+	text := string(raw)
+	for _, required := range []string{
+		"build/ffmpeg/{{ .Os }}_{{ .Arch }}/ffmpeg",
+		"build/ffmpeg/{{ .Os }}_{{ .Arch }}/ffprobe",
+		"build/ffmpeg/{{ .Os }}_{{ .Arch }}/LICENSE",
+		"build/ffmpeg/{{ .Os }}_{{ .Arch }}/README",
+		"third_party/ffmpeg",
+	} {
+		if !strings.Contains(text, required) {
+			t.Errorf("release archive mapping is missing %q", required)
+		}
+	}
+	if !strings.Contains(strings.ToLower(cfg.Release.Footer), "ffmpeg and ffprobe are included") {
+		t.Error("release notes still require users to install FFmpeg")
+	}
+
+	notice, err := os.ReadFile(filepath.Join("..", "third_party", "ffmpeg", "README"))
+	if err != nil {
+		t.Fatalf("read FFmpeg distribution notice: %v", err)
+	}
+	for _, required := range []string{"6.1.1", "GPL-3.0-or-later", "eugeneware/ffmpeg-static", "source"} {
+		if !strings.Contains(string(notice), required) {
+			t.Errorf("FFmpeg distribution notice is missing %q", required)
+		}
+	}
+
+	for _, doc := range []struct {
+		path       string
+		required   string
+		prohibited string
+	}{
+		{"README.md", "included in release archives", "only prerequisite is **FFmpeg**"},
+		{"README.zh-CN.md", "发布压缩包已经包含", "唯一的前提是 **FFmpeg**"},
+		{"INSTALL.md", "included in every release archive", "FFmpeg is still not bundled"},
+		{"INSTALL.zh-CN.md", "已经包含 FFmpeg", "FFmpeg 仍然没有打包"},
+	} {
+		content, readErr := os.ReadFile(filepath.Join("..", doc.path))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if !strings.Contains(string(content), doc.required) {
+			t.Errorf("%s does not say %q", doc.path, doc.required)
+		}
+		if strings.Contains(string(content), doc.prohibited) {
+			t.Errorf("%s still says %q", doc.path, doc.prohibited)
+		}
+	}
+
+	verifyRaw, err := os.ReadFile(filepath.Join("..", "scripts", "verify-archive.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := string(verifyRaw)
+	for _, required := range []string{
+		"no ffmpeg",
+		"no ffprobe",
+		"third_party/ffmpeg/LICENSE",
+		"third_party/ffmpeg/README",
+		"is empty",
+		"is not executable",
+	} {
+		if !strings.Contains(verify, required) {
+			t.Errorf("archive verifier does not pin failure %q", required)
+		}
+	}
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func TestTaggedReleasePublishesAfterArchiveVerificationWithReadableNotes(t *testing.T) {

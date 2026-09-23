@@ -5,8 +5,8 @@
 本文只讲**怎么装发布版二进制**，覆盖 Windows、macOS 和 Linux。从源码构建、在服务器上
 运行、以及这个程序到底能做什么，都在 README 里。
 
-每次打 tag 发布时都会产出一个二进制，网页界面已经嵌在里面，所以不需要装 Go、Node
-或任何构建工具链。到 [Releases](https://github.com/AhsokaTano26/NikuCooker/releases)
+每次打 tag 发布时都会产出一个二进制，网页界面、FFmpeg 和 ffprobe 已经包含在压缩包里，
+所以不需要装 Go、Node、媒体工具或任何构建工具链。到 [Releases](https://github.com/AhsokaTano26/NikuCooker/releases)
 下载对应平台的压缩包：
 
 | 平台 | 文件名 |
@@ -21,7 +21,7 @@
 可用的构建，而一个找不到 worker 的二进制是我们兑现不了的承诺。
 
 **解压出来的整个文件夹要放在一起。** 压缩包里有 `nikucooker` 二进制、一个装 worker 源码的
-`ai/` 目录、一份 `uv`，以及一个 `pkg/` 目录（worker 要读的协议 fixture）。二进制会在自己
+`ffmpeg`、`ffprobe`、`ai/` 目录、一份 `uv`，以及一个 `pkg/` 目录（worker 要读的协议 fixture）。二进制会在自己
 旁边找这些，而且它之后构建出来的环境里记的是**绝对路径**——所以事后再挪文件夹，就得重新
 安装一次。
 
@@ -80,12 +80,13 @@ ai:
 `nikucooker config path` 会告诉你读的是哪个配置文件；`nikucooker config init`
 会在还没有的时候写一份带注释的出来。
 
-### FFmpeg 仍然没有打包
+### FFmpeg 已经包含
 
-**FFmpeg 和 `ffprobe`** 必须能在 `PATH` 里找到——它们在每个平台上都是系统包，不值得
-再多带一份。另外，硬字幕还要求这个 FFmpeg 编译时带了 `libass`，并且系统里装了中日韩
-字体；缺任何一样，压进画面的字幕都会显示成空白方块。缺的时候 `doctor` 会把这两项都
-点出来，并告诉你怎么补。
+每个发布压缩包都已经包含 FFmpeg 和 ffprobe，并且程序会优先使用这份，不需要修改系统
+`PATH`。随包版本带有 `libass`，所以烧录硬字幕不用再单独寻找特殊构建；系统里仍需安装
+中日韩字体，才能正确画出中文字幕和日文字幕。`doctor` 会显示实际使用的 FFmpeg、能力
+和字体。源码 checkout 仍可使用 `PATH`，也可以设置 `media.ffmpeg_path` 与
+`media.ffprobe_path` 指向自定义版本。
 
 先跑一次 `nikucooker doctor`。上面这些它都会检查，缺什么就直接告诉你怎么补，
 而不是等到任务跑到一半才失败。
@@ -153,8 +154,8 @@ tar xzf nikucooker_<版本>_linux_amd64.tar.gz
 `amd64` 和 `arm64` 都有发布。它带的那份 `uv` 需要 glibc 2.28 或更新——还在收更新的发行版
 都满足。
 
-在服务器上这就是唯一的路径：没有容器镜像。FFmpeg 仍然要你自己装，AI 环境则是每台机器
-各装一次——见[在服务器上运行](README.zh-CN.md#在服务器上运行)。
+在服务器上这就是唯一的路径：没有容器镜像；发布包自带的 FFmpeg 在服务器上也会直接使用。
+AI 环境仍是每台机器各装一次——见[在服务器上运行](README.zh-CN.md#在服务器上运行)。
 
 ## 文件放在哪
 

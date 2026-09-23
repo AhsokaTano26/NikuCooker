@@ -74,8 +74,9 @@ repository. What is published is the code and this file.
 
 ## Requirements
 
-For a release binary, the only prerequisite is **FFmpeg** and **ffprobe** on
-`PATH`; the AI environment installs itself — see [INSTALL.md](INSTALL.md).
+FFmpeg and ffprobe are included in release archives, so a release user does not
+need a media package or a PATH change. The AI environment installs itself — see
+[INSTALL.md](INSTALL.md).
 
 For a checkout, which is to say for building or working on the code:
 
@@ -128,8 +129,8 @@ can stop it as well.
 Every tagged release publishes a binary for Windows, macOS and Linux, with the
 web interface already embedded in it — no Go, Node or build toolchain needed.
 
-The archive also carries the AI worker's source and a copy of `uv`. The Python
-interpreter and the AI dependencies they need are installed once, from the
+The archive also carries FFmpeg, ffprobe, the AI worker's source and a copy of
+`uv`. The Python interpreter and the AI dependencies they need are installed once, from the
 System page of the interface, by clicking a button that says how much it will
 download and where it will put it. On a machine with an NVIDIA card the same
 page offers the GPU set beside the default — about 700 MB more, and the option

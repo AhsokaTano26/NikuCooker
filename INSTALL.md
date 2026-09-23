@@ -6,8 +6,9 @@ How to install a **release binary** on Windows, macOS or Linux. Building from
 source, running it on a server, and what the program actually does are all in the
 README.
 
-Every tagged release publishes a binary with the web interface already embedded
-in it, so there is no Go, Node or build toolchain to install. Take the archive
+Every tagged release publishes a binary with the web interface, FFmpeg and
+ffprobe already included, so there is no Go, Node, media package or build
+toolchain to install. Take the archive
 for your platform from [Releases](https://github.com/AhsokaTano26/NikuCooker/releases):
 
 | Platform | Asset |
@@ -23,7 +24,7 @@ arm64 Windows stack in practice, and a binary that cannot find a worker is a
 promise we could not keep.
 
 **Keep the whole extracted folder together.** The archive contains a `nikucooker`
-binary, an `ai/` directory with the worker's source, a copy of `uv`, and a
+binary, `ffmpeg` and `ffprobe`, an `ai/` directory with the worker's source, a copy of `uv`, and a
 `pkg/` directory of protocol fixtures the worker reads. The
 binary looks for those beside itself, and the environment it builds later
 records the absolute path it was built from — so moving the folder afterwards
@@ -94,13 +95,15 @@ ai:
 `nikucooker config path` says which file that is; `nikucooker config init`
 writes a commented one if there is not one already.
 
-### FFmpeg is still not bundled
+### FFmpeg is included
 
-**FFmpeg and `ffprobe`** must be on `PATH` — they are a system package on every
-platform and are not worth duplicating. Hard subtitles additionally need an
-FFmpeg built with `libass`, and a CJK font installed; without either, burned-in
-subtitles render as empty boxes. `doctor` names both if they are missing, and
-says how to fix them.
+FFmpeg and ffprobe are included in every release archive and selected before
+anything on the system `PATH`. The bundled build includes `libass`, so hard
+subtitles need no separate FFmpeg installation. A CJK font is still required
+for burned-in Chinese or Japanese text; `doctor` reports the resolved FFmpeg,
+its capabilities and the configured font. A source checkout can continue to
+use tools from `PATH` or explicit `media.ffmpeg_path` and
+`media.ffprobe_path` settings.
 
 Run `nikucooker doctor` first. It checks all of the above and prints what to do
 about anything missing, rather than failing later in the middle of a job.
@@ -177,8 +180,8 @@ the host's libc and runs on any distribution. Both `amd64` and `arm64` are
 published. The copy of `uv` it carries does need a glibc of 2.28 or newer, which
 every distribution still receiving updates has.
 
-On a server this is the only path: there is no container image. FFmpeg is still
-yours to install, and the AI environment installs per machine — see
+On a server this is the only path: there is no container image. The archive's
+FFmpeg is used there too, and the AI environment installs per machine — see
 [running on a server](README.md#running-on-a-server).
 
 ## Where it puts your files

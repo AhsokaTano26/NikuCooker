@@ -68,7 +68,7 @@ LLM 翻译放在 Go 而不是 Python 里是刻意的：调用一个 HTTP API 需
 
 ## 环境要求
 
-用发布版二进制的话，唯一的前提是 **FFmpeg** 和 **ffprobe** 在 `PATH` 里；
+发布压缩包已经包含 FFmpeg 和 ffprobe，不需要另装系统包，也不用修改 `PATH`；
 AI 运行环境会自己装好——见 [INSTALL.zh-CN.md](INSTALL.zh-CN.md)。
 
 从源码构建、或者要改代码的话：

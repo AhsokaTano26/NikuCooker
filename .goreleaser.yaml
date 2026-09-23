@@ -18,6 +18,9 @@ before:
     # name is not the same thing as a GOOS/GOARCH pair — see the script, which
     # is the only place that translation lives.
     - ./scripts/fetch-uv.sh
+    # Stages checksum-pinned ffmpeg, ffprobe and their upstream legal/build
+    # metadata for the same target matrix. Release users need no system copy.
+    - ./scripts/fetch-ffmpeg.sh
 
 builds:
   - id: nikucooker
@@ -115,6 +118,21 @@ archives:
       - src: build/uv/{{ .Os }}_{{ .Arch }}/uv{{ if eq .Os "windows" }}.exe{{ end }}
         strip_parent: true
 
+      # --- media tools -------------------------------------------------------
+      #
+      # The tools live beside nikucooker so runtime discovery works without a
+      # PATH change. The per-target license and build/source metadata travel
+      # with them; the repository notice explains provenance and source links.
+      - src: build/ffmpeg/{{ .Os }}_{{ .Arch }}/ffmpeg{{ if eq .Os "windows" }}.exe{{ end }}
+        strip_parent: true
+      - src: build/ffmpeg/{{ .Os }}_{{ .Arch }}/ffprobe{{ if eq .Os "windows" }}.exe{{ end }}
+        strip_parent: true
+      - third_party/ffmpeg/README
+      - src: build/ffmpeg/{{ .Os }}_{{ .Arch }}/LICENSE
+        dst: third_party/ffmpeg/LICENSE
+      - src: build/ffmpeg/{{ .Os }}_{{ .Arch }}/README
+        dst: third_party/ffmpeg/BUILD
+
 checksum:
   name_template: checksums.txt
 
@@ -175,8 +193,9 @@ release:
     default: about 700 MB more, and considerably faster. The option is only
     offered where it can work, and says why when it cannot.
 
-    FFmpeg and ffprobe must be on your PATH. `nikucooker doctor` checks
-    everything and says what to do about whatever is missing.
+    FFmpeg and ffprobe are included in every release archive, with libass for
+    hard subtitles. No separate media-tool installation or PATH change is
+    required. `nikucooker doctor` reports the exact bundled version in use.
 
     See [INSTALL.md](https://github.com/AhsokaTano26/NikuCooker/blob/main/INSTALL.md)
     for the platform-specific steps.

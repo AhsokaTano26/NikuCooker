@@ -1,0 +1,27 @@
+FFmpeg distribution notice
+==========================
+
+NikuCooker release archives include separate ffmpeg and ffprobe executables
+from eugeneware/ffmpeg-static release b6.1.1 (FFmpeg 6.1.1):
+
+https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1
+
+Those executables are distributed under GPL-3.0-or-later. They remain separate
+programs invoked by NikuCooker and do not change the MIT license of NikuCooker's
+own source code. The matching archive also contains:
+
+- LICENSE: the license published for the selected platform binary.
+- BUILD: upstream build and source metadata for that platform binary.
+
+FFmpeg 6.1.1 source is available at:
+
+https://github.com/FFmpeg/FFmpeg/tree/n6.1.1
+
+The scripts used to collect and republish these platform binaries are available
+from the eugeneware/ffmpeg-static source repository:
+
+https://github.com/eugeneware/ffmpeg-static/tree/b6.1.1
+
+NikuCooker's pinned asset names and SHA-256 checksums are recorded in
+scripts/fetch-ffmpeg.sh. The release workflow verifies each downloaded asset
+before packaging it.

@@ -39,6 +39,22 @@ fi
 failures=0
 checked=0
 
+verify_tool() {
+	vt_path=$1
+	vt_missing=$2
+	vt_name=$(basename "$vt_path")
+	if [ ! -e "$vt_path" ]; then
+		echo "    FAIL: ${vt_missing}; media jobs would require a system installation"
+		failures=$((failures + 1))
+	elif [ ! -s "$vt_path" ]; then
+		echo "    FAIL: ${vt_name} is empty"
+		failures=$((failures + 1))
+	elif [ ! -x "$vt_path" ]; then
+		echo "    FAIL: ${vt_name} is not executable"
+		failures=$((failures + 1))
+	fi
+}
+
 for archive in $archives; do
 	name=$(basename "$archive")
 	dir="${work}/${name}"
@@ -147,6 +163,22 @@ for archive in $archives; do
 			esac
 		fi
 	fi
+
+	# --- bundled media tools -----------------------------------------------
+	case "$name" in
+	*windows*) ffmpeg=ffmpeg.exe; ffprobe=ffprobe.exe ;;
+	*) ffmpeg=ffmpeg; ffprobe=ffprobe ;;
+	esac
+
+	verify_tool "${dir}/${ffmpeg}" "no ffmpeg"
+	verify_tool "${dir}/${ffprobe}" "no ffprobe"
+
+	for notice in third_party/ffmpeg/LICENSE third_party/ffmpeg/README third_party/ffmpeg/BUILD; do
+		if [ ! -s "${dir}/${notice}" ]; then
+			echo "    FAIL: ${notice} is missing or empty"
+			failures=$((failures + 1))
+		fi
+	done
 
 	# --- the documents the README points at --------------------------------
 	for doc in README.md INSTALL.md LICENSE; do
