@@ -14,9 +14,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM
 
 fixtures="${work}/fixtures"
+payload="${work}/payload"
 fakebin="${work}/bin"
 manifest="${work}/manifest"
-mkdir -p "$fixtures" "$fakebin"
+mkdir -p "$fixtures" "$payload" "$fakebin"
 
 sha256() {
 	if command -v sha256sum >/dev/null 2>&1; then
@@ -26,55 +27,72 @@ sha256() {
 	fi
 }
 
-make_asset() {
-	name=$1
-	content=$2
-	printf '%s\n' "$content" | gzip -c > "${fixtures}/${name}"
+make_tar_asset() {
+	asset=$1
+	root=$2
+	arch=$3
+	dir="${payload}/${root}"
+	rm -rf "$dir"
+	mkdir -p "$dir"
+	printf 'ffmpeg-%s\n' "$arch" > "${dir}/ffmpeg"
+	printf 'ffprobe-%s\n' "$arch" > "${dir}/ffprobe"
+	tar -cJf "${fixtures}/${asset}" -C "$payload" "$root"
 }
 
-make_asset ffmpeg-linux-x64.gz ffmpeg-linux-x64
-make_asset ffprobe-linux-x64.gz ffprobe-linux-x64
-make_asset linux-x64.LICENSE.gz license-linux-x64
-make_asset linux-x64.README.gz readme-linux-x64
+make_split_zip_assets() {
+	arch=$1
+	for tool in ffmpeg ffprobe; do
+		dir="${payload}/${arch}-${tool}"
+		rm -rf "$dir"
+		mkdir -p "$dir"
+		printf '%s-%s\n' "$tool" "$arch" > "${dir}/${tool}"
+		(cd "$dir" && zip -q "${fixtures}/${arch}-${tool}.zip" "$tool")
+	done
+}
 
-make_asset ffmpeg-linux-arm64.gz ffmpeg-linux-arm64
-make_asset ffprobe-linux-arm64.gz ffprobe-linux-arm64
-make_asset linux-arm64.LICENSE.gz license-linux-arm64
-make_asset linux-arm64.README.gz readme-linux-arm64
+make_windows_zip_asset() {
+	dir="${payload}/ffmpeg-win64"
+	rm -rf "$dir"
+	mkdir -p "${dir}/bin"
+	printf 'ffmpeg-windows-amd64\n' > "${dir}/bin/ffmpeg.exe"
+	printf 'ffprobe-windows-amd64\n' > "${dir}/bin/ffprobe.exe"
+	(cd "$payload" && zip -qr "${fixtures}/windows-amd64.zip" ffmpeg-win64)
+}
 
-make_asset ffmpeg-darwin-x64.gz ffmpeg-darwin-x64
-make_asset ffprobe-darwin-x64.gz ffprobe-darwin-x64
-make_asset darwin-x64.LICENSE.gz license-darwin-x64
-make_asset darwin-x64.README.gz readme-darwin-x64
+make_tar_asset linux-amd64.tar.xz ffmpeg-linux-amd64 linux-amd64
+make_tar_asset linux-arm64.tar.xz ffmpeg-linux-arm64 linux-arm64
+make_split_zip_assets darwin-amd64
+make_split_zip_assets darwin-arm64
+make_windows_zip_asset
 
-make_asset ffmpeg-darwin-arm64.gz ffmpeg-darwin-arm64
-make_asset ffprobe-darwin-arm64.gz ffprobe-darwin-arm64
-make_asset darwin-arm64.LICENSE.gz license-darwin-arm64
-make_asset darwin-arm64.README.gz readme-darwin-arm64
-
-make_asset ffmpeg-win32-x64.gz ffmpeg-win32-x64
-make_asset ffprobe-win32-x64.gz ffprobe-win32-x64
-make_asset win32-x64.LICENSE.gz license-win32-x64
-make_asset win32-x64.README.gz readme-win32-x64
-
-manifest_line() {
+line() {
 	target=$1
-	platform=$2
-	printf '%s %s %s %s %s %s\n' \
-		"$target" \
-		"$platform" \
-		"$(sha256 "${fixtures}/ffmpeg-${platform}.gz")" \
-		"$(sha256 "${fixtures}/ffprobe-${platform}.gz")" \
-		"$(sha256 "${fixtures}/${platform}.LICENSE.gz")" \
-		"$(sha256 "${fixtures}/${platform}.README.gz")"
+	format=$2
+	version=$3
+	provider=$4
+	asset1=$5
+	asset2=${6:--}
+	sha2=-
+	if [ "$asset2" != - ]; then
+		sha2=$(sha256 "${fixtures}/${asset2}")
+	fi
+	if [ "$asset2" = - ]; then
+		asset2_url=-
+	else
+		asset2_url="https://fixtures.invalid/${asset2}"
+	fi
+	printf '%s|%s|%s|%s|%s|%s|https://fixtures.invalid/%s|%s|%s|%s\n' \
+		"$target" "$format" "$version" "$provider" \
+		"https://source.invalid/${target}" "https://build.invalid/${provider}" \
+		"$asset1" "$(sha256 "${fixtures}/${asset1}")" "$asset2_url" "$sha2"
 }
 
 {
-	manifest_line linux/amd64 linux-x64
-	manifest_line linux/arm64 linux-arm64
-	manifest_line darwin/amd64 darwin-x64
-	manifest_line darwin/arm64 darwin-arm64
-	manifest_line windows/amd64 win32-x64
+	line linux/amd64 tar.xz 7.0.2 john linux-amd64.tar.xz
+	line linux/arm64 tar.xz 7.0.2 john linux-arm64.tar.xz
+	line darwin/amd64 split-zip 9.0.2 martin darwin-amd64-ffmpeg.zip darwin-amd64-ffprobe.zip
+	line darwin/arm64 split-zip 9.0.2 martin darwin-arm64-ffmpeg.zip darwin-arm64-ffprobe.zip
+	line windows/amd64 zip 9.0.2 gyan windows-amd64.zip
 } > "$manifest"
 
 cat > "${fakebin}/curl" <<'SH'
@@ -109,7 +127,6 @@ run_fetch() {
 	FFMPEG_FIXTURES="$fixtures" \
 	FFMPEG_CURL_LOG="${work}/curl.log" \
 	FFMPEG_ASSET_MANIFEST="$manifest" \
-	FFMPEG_BASE_URL="https://fixtures.invalid" \
 	FFMPEG_STAGE="$stage" \
 		"$FETCH" "$@"
 }
@@ -135,13 +152,16 @@ for file in ffmpeg.exe ffprobe.exe LICENSE README; do
 		exit 1
 	}
 done
+grep -F 'Provider: martin' "${stage}/darwin_arm64/README" >/dev/null
+grep -F 'Version: 9.0.2' "${stage}/windows_amd64/README" >/dev/null
+grep -F 'Corresponding source: https://source.invalid/linux/amd64' "${stage}/linux_amd64/README" >/dev/null
 
 selected="${work}/selected"
 : > "${work}/curl.log"
 run_fetch "$selected" --target darwin/arm64
 [ "$(find "$selected" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')" = 1 ]
 [ -d "${selected}/darwin_arm64" ]
-[ "$(wc -l < "${work}/curl.log" | tr -d ' ')" = 4 ]
+[ "$(wc -l < "${work}/curl.log" | tr -d ' ')" = 2 ]
 if grep -v 'darwin-arm64' "${work}/curl.log" >/dev/null; then
 	echo "targeted fetch downloaded another platform" >&2
 	exit 1
@@ -158,18 +178,17 @@ after=$(wc -l < "${work}/curl.log" | tr -d ' ')
 rm "${selected}/darwin_arm64/README"
 run_fetch "$selected" --target darwin/arm64
 after_repair=$(wc -l < "${work}/curl.log" | tr -d ' ')
-[ "$after_repair" -eq $((after + 4)) ] || {
+[ "$after_repair" -eq $((after + 2)) ] || {
 	echo "partial cache was accepted" >&2
 	exit 1
 }
 
 bad_manifest="${work}/bad-manifest"
-sed 's/^[^ ]* [^ ]* [^ ]*/linux\/amd64 linux-x64 deadbeef/' "$manifest" > "$bad_manifest"
+sed 's/|[0-9a-f][0-9a-f]*|/|deadbeef|/' "$manifest" > "$bad_manifest"
 if PATH="${fakebin}:$PATH" \
 	FFMPEG_FIXTURES="$fixtures" \
 	FFMPEG_CURL_LOG="${work}/curl.log" \
 	FFMPEG_ASSET_MANIFEST="$bad_manifest" \
-	FFMPEG_BASE_URL="https://fixtures.invalid" \
 	FFMPEG_STAGE="${work}/bad" \
 	"$FETCH" --target linux/amd64 >/dev/null 2>&1; then
 	echo "checksum mismatch was accepted" >&2

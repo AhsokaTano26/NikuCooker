@@ -12,6 +12,15 @@ dir=$1
 target=$3
 goos=${target%%/*}
 
+case "$target" in
+linux/amd64|linux/arm64) expected_version=7.0.2 ;;
+darwin/amd64|darwin/arm64|windows/amd64) expected_version=9.0.2 ;;
+*)
+	echo "verify-ffmpeg: unsupported target $target" >&2
+	exit 2
+	;;
+esac
+
 ffmpeg_name=ffmpeg
 ffprobe_name=ffprobe
 if [ "$goos" = windows ]; then
@@ -38,9 +47,13 @@ if ! ffmpeg_version=$("$ffmpeg" -version 2>&1); then
 	echo "$ffmpeg_version" >&2
 	exit 1
 fi
-if ! printf '%s\n' "$ffmpeg_version" | grep -F 'ffmpeg version 6.1.1' >/dev/null; then
+if ! printf '%s\n' "$ffmpeg_version" | grep -F "ffmpeg version ${expected_version}" >/dev/null; then
 	echo "verify-ffmpeg: unexpected ffmpeg version" >&2
 	echo "$ffmpeg_version" >&2
+	exit 1
+fi
+if printf '%s\n' "$ffmpeg_version" | grep -F -- '--enable-nonfree' >/dev/null; then
+	echo "verify-ffmpeg: non-redistributable --enable-nonfree build is forbidden" >&2
 	exit 1
 fi
 
@@ -49,7 +62,7 @@ if ! ffprobe_version=$("$ffprobe" -version 2>&1); then
 	echo "$ffprobe_version" >&2
 	exit 1
 fi
-if ! printf '%s\n' "$ffprobe_version" | grep -F 'ffprobe version 6.1.1' >/dev/null; then
+if ! printf '%s\n' "$ffprobe_version" | grep -F "ffprobe version ${expected_version}" >/dev/null; then
 	echo "verify-ffmpeg: unexpected ffprobe version" >&2
 	echo "$ffprobe_version" >&2
 	exit 1
@@ -75,4 +88,4 @@ if ! printf '%s\n' "$encoders" | grep -Eq '(^|[[:space:]])(libx264|h264_videotoo
 	exit 1
 fi
 
-echo "verify-ffmpeg: ${target} uses FFmpeg 6.1.1 with libass and a supported H.264 encoder"
+echo "verify-ffmpeg: ${target} uses FFmpeg ${expected_version} with libass and a supported H.264 encoder"

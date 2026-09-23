@@ -18,6 +18,7 @@ cat > "${work}/media-fixture" <<'SH'
 set -eu
 name=${0##*/}
 mode=${VERIFY_FIXTURE_MODE:-ok}
+version=${VERIFY_FIXTURE_VERSION:-7.0.2}
 
 case "$name:$mode" in
 ffmpeg*:ffmpeg-fails) exit 7 ;;
@@ -29,8 +30,15 @@ case "${1:-}" in
 	case "$name:$mode" in
 	ffmpeg*:wrong-ffmpeg-version) echo "ffmpeg version 5.0" ;;
 	ffprobe*:wrong-ffprobe-version) echo "ffprobe version 5.0" ;;
-	ffmpeg*:*) echo "ffmpeg version 6.1.1-static" ;;
-	ffprobe*:*) echo "ffprobe version 6.1.1-static" ;;
+	ffmpeg*:*)
+		echo "ffmpeg version ${version}-static"
+		if [ "$mode" = nonfree ]; then
+			echo "configuration: --enable-gpl --enable-nonfree --enable-libass"
+		else
+			echo "configuration: --enable-gpl --enable-libass"
+		fi
+		;;
+	ffprobe*:*) echo "ffprobe version ${version}-static" ;;
 	esac
 	;;
 -hide_banner)
@@ -61,8 +69,9 @@ windows="${work}/windows"
 make_dir "$posix" ""
 make_dir "$windows" ".exe"
 
-VERIFY_FIXTURE_MODE=ok "$VERIFY" "$posix" --target linux/amd64 >/dev/null
-VERIFY_FIXTURE_MODE=ok "$VERIFY" "$windows" --target windows/amd64 >/dev/null
+VERIFY_FIXTURE_MODE=ok VERIFY_FIXTURE_VERSION=7.0.2 "$VERIFY" "$posix" --target linux/amd64 >/dev/null
+VERIFY_FIXTURE_MODE=ok VERIFY_FIXTURE_VERSION=9.0.2 "$VERIFY" "$posix" --target darwin/arm64 >/dev/null
+VERIFY_FIXTURE_MODE=ok VERIFY_FIXTURE_VERSION=9.0.2 "$VERIFY" "$windows" --target windows/amd64 >/dev/null
 
 expect_failure() {
 	mode=$1
@@ -86,6 +95,7 @@ expect_failure wrong-ffmpeg-version "unexpected ffmpeg version"
 expect_failure wrong-ffprobe-version "unexpected ffprobe version"
 expect_failure no-subtitles "subtitles filter is missing"
 expect_failure no-encoder "supported H.264 encoder is missing"
+expect_failure nonfree "non-redistributable --enable-nonfree"
 
 rm "${windows}/ffmpeg.exe"
 expect_failure ok "ffmpeg.exe is missing" "$windows" windows/amd64

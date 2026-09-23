@@ -86,10 +86,25 @@ func TestReleaseArchivesBundleVerifiedFFmpegForEveryTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read FFmpeg distribution notice: %v", err)
 	}
-	for _, required := range []string{"6.1.1", "GPL-3.0-or-later", "eugeneware/ffmpeg-static", "source"} {
+	for _, required := range []string{
+		"7.0.2",
+		"9.0.2",
+		"GPL-3.0-or-later",
+		"John Van Sickle",
+		"Martin Riedl",
+		"Gyan Doshi",
+		"source",
+	} {
 		if !strings.Contains(string(notice), required) {
 			t.Errorf("FFmpeg distribution notice is missing %q", required)
 		}
+	}
+	license, err := os.ReadFile(filepath.Join("..", "third_party", "ffmpeg", "GPL-3.0.txt"))
+	if err != nil {
+		t.Fatalf("read bundled FFmpeg license: %v", err)
+	}
+	if !strings.Contains(string(license), "GNU GENERAL PUBLIC LICENSE") {
+		t.Error("bundled FFmpeg license is not GPL text")
 	}
 
 	for _, doc := range []struct {

@@ -1,27 +1,34 @@
 FFmpeg distribution notice
 ==========================
 
-NikuCooker release archives include separate ffmpeg and ffprobe executables
-from eugeneware/ffmpeg-static release b6.1.1 (FFmpeg 6.1.1):
+NikuCooker release archives include separate, unmodified ffmpeg and ffprobe
+executables. The checksum-pinned provider and version for each target are:
 
-https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1
+- Linux amd64/arm64: FFmpeg 7.0.2 built by John Van Sickle and fetched from
+  the immutable publicala mirror of those upstream archives.
+- macOS amd64/arm64: FFmpeg 9.0.2 built by Martin Riedl.
+- Windows amd64: FFmpeg 9.0.2 built by Gyan Doshi.
 
 Those executables are distributed under GPL-3.0-or-later. They remain separate
 programs invoked by NikuCooker and do not change the MIT license of NikuCooker's
 own source code. The matching archive also contains:
 
-- LICENSE: the license published for the selected platform binary.
-- BUILD: upstream build and source metadata for that platform binary.
+- LICENSE: the complete GNU GPL version 3 license text.
+- BUILD: the target's provider, version, exact binary URLs and SHA-256 hashes,
+  corresponding source URL, and build-information URL.
 
-FFmpeg 6.1.1 source is available at:
+The corresponding FFmpeg source releases are available at:
 
-https://github.com/FFmpeg/FFmpeg/tree/n6.1.1
+- https://ffmpeg.org/releases/ffmpeg-7.0.2.tar.xz
+- https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz
 
-The scripts used to collect and republish these platform binaries are available
-from the eugeneware/ffmpeg-static source repository:
+Provider build information is available at:
 
-https://github.com/eugeneware/ffmpeg-static/tree/b6.1.1
+- https://johnvansickle.com/ffmpeg/release-readme.txt
+- https://git.martin-riedl.de/ffmpeg/build-script
+- https://www.gyan.dev/ffmpeg/builds/
 
 NikuCooker's pinned asset names and SHA-256 checksums are recorded in
-scripts/fetch-ffmpeg.sh. The release workflow verifies each downloaded asset
-before packaging it.
+scripts/fetch-ffmpeg.sh. The release workflow rejects unexpected versions,
+missing libass/H.264 support, and builds configured with --enable-nonfree before
+packaging them.
