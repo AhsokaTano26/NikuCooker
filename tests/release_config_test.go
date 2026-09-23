@@ -30,11 +30,25 @@ type releaseConfig struct {
 type releaseWorkflow struct {
 	Jobs struct {
 		Release struct {
+			Needs any `yaml:"needs"`
 			Steps []struct {
 				Name string `yaml:"name"`
 				Run  string `yaml:"run"`
 			} `yaml:"steps"`
 		} `yaml:"release"`
+		Package struct {
+			Needs any `yaml:"needs"`
+		} `yaml:"package"`
+		VerifyFFmpeg struct {
+			Strategy struct {
+				Matrix struct {
+					Include []struct {
+						Runner string `yaml:"runner"`
+						Target string `yaml:"target"`
+					} `yaml:"include"`
+				} `yaml:"matrix"`
+			} `yaml:"strategy"`
+		} `yaml:"verify-ffmpeg"`
 	} `yaml:"jobs"`
 }
 
@@ -178,6 +192,47 @@ func TestTaggedReleasePublishesAfterArchiveVerificationWithReadableNotes(t *test
 			t.Errorf("publish step is missing %q", required)
 		}
 	}
+
+	wantTargets := map[string]string{
+		"ubuntu-24.04":     "linux/amd64",
+		"ubuntu-24.04-arm": "linux/arm64",
+		"macos-15-intel":   "darwin/amd64",
+		"macos-15":         "darwin/arm64",
+		"windows-2025":     "windows/amd64",
+	}
+	include := workflow.Jobs.VerifyFFmpeg.Strategy.Matrix.Include
+	if len(include) != len(wantTargets) {
+		t.Fatalf("native FFmpeg matrix has %d entries, want %d", len(include), len(wantTargets))
+	}
+	for _, entry := range include {
+		if want := wantTargets[entry.Runner]; want != entry.Target {
+			t.Errorf("runner %q verifies %q, want %q", entry.Runner, entry.Target, want)
+		}
+		delete(wantTargets, entry.Runner)
+	}
+	if len(wantTargets) != 0 {
+		t.Errorf("native FFmpeg matrix is missing runners: %v", wantTargets)
+	}
+	if !workflowNeeds(workflow.Jobs.Release.Needs, "verify-ffmpeg") {
+		t.Error("tag release can publish without the native FFmpeg matrix")
+	}
+	if !workflowNeeds(workflow.Jobs.Package.Needs, "verify-ffmpeg") {
+		t.Error("dry-run packaging can pass without the native FFmpeg matrix")
+	}
+}
+
+func workflowNeeds(value any, want string) bool {
+	switch needs := value.(type) {
+	case string:
+		return needs == want
+	case []any:
+		for _, item := range needs {
+			if item == want {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func workflowStepIndex(steps []struct {

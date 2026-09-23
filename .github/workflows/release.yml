@@ -48,6 +48,41 @@ env:
   GOFLAGS: -mod=readonly
 
 jobs:
+  verify-ffmpeg:
+    name: Verify bundled FFmpeg (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux/amd64
+            stage: linux_amd64
+          - runner: ubuntu-24.04-arm
+            target: linux/arm64
+            stage: linux_arm64
+          - runner: macos-15-intel
+            target: darwin/amd64
+            stage: darwin_amd64
+          - runner: macos-15
+            target: darwin/arm64
+            stage: darwin_arm64
+          - runner: windows-2025
+            target: windows/amd64
+            stage: windows_amd64
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Stage pinned FFmpeg
+        shell: bash
+        run: ./scripts/fetch-ffmpeg.sh --target "${{ matrix.target }}"
+
+      - name: Verify native media capabilities
+        shell: bash
+        run: ./scripts/verify-ffmpeg.sh "build/ffmpeg/${{ matrix.stage }}" --target "${{ matrix.target }}"
+
   verify:
     name: Verify
     # A tag push does not run CI — ci.yml watches main and pull requests — so
@@ -110,7 +145,9 @@ jobs:
 
   release:
     name: Release
-    needs: verify
+    needs:
+      - verify
+      - verify-ffmpeg
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -197,6 +234,7 @@ jobs:
     # publishing anything. A configuration error is a two-minute failure here
     # rather than a release that stops halfway.
     if: github.event_name != 'push'
+    needs: verify-ffmpeg
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
