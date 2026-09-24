@@ -343,7 +343,7 @@ async function shutdown(): Promise<void> {
               class="mt-2 max-h-40 overflow-auto rounded border border-line bg-surface-sunken p-2 text-xs whitespace-pre-wrap text-ink-muted"
             >{{ runtime.error_message }}</pre>
             <AppButton class="mt-3" size="sm" variant="primary" @click="install">
-              重新安装
+              {{ runtime.error_code === 'PROVISION_APP_CONTROL' ? '确认放行后重试' : '重新安装' }}
             </AppButton>
           </template>
 

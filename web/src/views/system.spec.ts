@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SystemView from './SystemView.vue'
-import type { CudaView, SystemOverview } from '@/types/api'
+import type { CudaView, RuntimeView, SystemOverview } from '@/types/api'
 
 // The page reads two endpoints and writes a third; the event stream is not
 // exercised here, so the store is left to its real implementation over an empty
@@ -23,7 +23,7 @@ vi.mock('@/api/client', () => ({
 }))
 
 /** A system payload whose only interesting part is the GPU option. */
-function payload(cuda: Partial<CudaView>): Partial<SystemOverview> {
+function payload(cuda: Partial<CudaView>, runtimeOverrides: Partial<RuntimeView> = {}): Partial<SystemOverview> {
   return {
     version: 'test',
     commit: 'test',
@@ -49,6 +49,7 @@ function payload(cuda: Partial<CudaView>): Partial<SystemOverview> {
         extra_bytes: 700 << 20,
         ...cuda,
       },
+      ...runtimeOverrides,
     },
     media: {
       source: 'bundled',
@@ -68,14 +69,36 @@ function payload(cuda: Partial<CudaView>): Partial<SystemOverview> {
   } as unknown as Partial<SystemOverview>
 }
 
-async function system(cuda: Partial<CudaView>) {
-  overview.mockResolvedValue(payload(cuda))
+async function system(cuda: Partial<CudaView>, runtimeOverrides: Partial<RuntimeView> = {}) {
+  overview.mockResolvedValue(payload(cuda, runtimeOverrides))
 
   const wrapper = mount(SystemView)
   await flushPromises()
 
   return wrapper
 }
+
+describe('Windows application-control failure', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    overview.mockReset()
+    provisionRuntime.mockReset()
+  })
+
+  it('does not suggest reinstalling until the policy is addressed', async () => {
+    const wrapper = await system({}, {
+      status: 'failed',
+      phase: 'verify',
+      error_code: 'PROVISION_APP_CONTROL',
+      error_message: 'An Application Control policy has blocked this file.',
+      remediation: 'Windows 应用控制策略拦截了 Python。请先检查 CodeIntegrity 日志。',
+    })
+
+    expect(wrapper.text()).toContain('Windows 应用控制策略拦截了 Python')
+    expect(wrapper.text()).toContain('确认放行后重试')
+    expect(wrapper.text()).not.toContain('重新安装')
+  })
+})
 
 /** The nth radio, or a failure naming what is missing. */
 function radio(wrapper: VueWrapper, index: number) {

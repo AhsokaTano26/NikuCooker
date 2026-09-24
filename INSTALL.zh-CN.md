@@ -142,6 +142,26 @@ Expand-Archive nikucooker_<版本>_windows_amd64.zip -DestinationPath .
   （现在的驱动都行）。装环境时选 GPU 那一项，装完的自检会报出这套环境真正能用哪些设备——
   是探出来的，不是想当然。没有可用设备时识别退回 CPU，并且会说明。
 
+### Python 被 Windows 应用控制拦截
+
+如果安装后提示 `An Application Control policy has blocked this file`，而在 PowerShell
+里直接执行 `data\runtime\venv\Scripts\python.exe -V` 也被拦截，说明 Windows 在
+启动 Python 之前拒绝了这个文件。**反复解压、重装 AI 环境或添加杀毒软件排除项不能
+保证解决应用控制拦截。**先查看具体是哪条策略：
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3077} -MaxEvents 5 |
+  Format-List TimeCreated,Message
+```
+
+找到与 `python.exe` 路径和失败时间对应的事件，查看其中的策略名称和 ID。个人电脑可
+再到「Windows 安全中心 → 应用和浏览器控制 → 智能应用控制」确认是否由 Smart App
+Control 拦截。它**不能针对单个文件放行**；是否更改该保护设置由你决定，更改前请先了解
+安全影响。如果事件显示是其他应用控制策略，应按事件里的策略信息处理。完成处理后，
+先确认同一个 `python.exe -V` 能运行，再回 NikuCooker 重试。
+
+参考：[Microsoft 应用控制事件排查](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/operations/appcontrol-debugging-and-troubleshooting)、[Smart App Control 常见问题](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)。
+
 ## Linux
 
 ```bash
