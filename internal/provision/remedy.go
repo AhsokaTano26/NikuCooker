@@ -1,6 +1,21 @@
 package provision
 
-import "strings"
+import (
+	"errors"
+	"strings"
+	"syscall"
+)
+
+// ApplicationControlBlocked reports Windows' process-creation denial. It also
+// recognises the diagnostic text emitted by a child process or preserved in a
+// provision error, which makes the same diagnosis available to doctor.
+func ApplicationControlBlocked(err error) bool {
+	return err != nil && (errors.Is(err, syscall.Errno(4551)) || applicationControlMessage(err.Error()))
+}
+
+func applicationControlMessage(message string) bool {
+	return strings.Contains(strings.ToLower(message), "application control policy has blocked this file")
+}
 
 // The failures a user is actually likely to hit, and what to do about them.
 //
@@ -17,6 +32,10 @@ var remedies = []struct {
 	needles []string
 	advice  string
 }{
+	{
+		needles: []string{"application control policy has blocked this file"},
+		advice:  "Windows 应用控制策略拦截了 Python，重复安装不会解决。先在 PowerShell 中查看 Microsoft-Windows-CodeIntegrity/Operational 日志的 3077 事件，确认阻止它的策略；若是 Smart App Control，它不支持单独放行文件。请按 Windows 安全中心的提示处理策略后，再重试安装。",
+	},
 	{
 		// uv uses rustls, not the operating system's trust store, so a proxy
 		// that re-signs TLS produces this and the machine's browser is perfectly
@@ -74,6 +93,8 @@ func errorCode(message string) string {
 	lower := strings.ToLower(message)
 
 	switch {
+	case applicationControlMessage(message):
+		return "PROVISION_APP_CONTROL"
 	case strings.Contains(lower, "not enough free space"):
 		return "PROVISION_NO_SPACE"
 	case strings.Contains(lower, "could not be run"):

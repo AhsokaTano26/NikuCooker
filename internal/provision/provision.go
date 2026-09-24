@@ -392,7 +392,9 @@ func (m *Manager) interpreter(ctx context.Context, req Request) error {
 	// A venv that exists but cannot run makes uv refuse with a message about an
 	// invalid environment, which is unactionable. Removing it first is the
 	// difference between a retry that works and a retry that fails the same way.
-	repairVenv(req)
+	if err := repairVenv(req); err != nil {
+		return err
+	}
 
 	out, err := m.exec(ctx, req, "uv", "python", "install", req.Python)
 	if err != nil {
@@ -651,11 +653,13 @@ func lastJSONLine(output string) string {
 	return ""
 }
 
-// repairVenv removes a virtual environment that cannot run.
-func repairVenv(req Request) {
+// repairVenv removes a broken virtual environment, but preserves one whose
+// interpreter Windows has blocked by policy. Recreating that environment
+// would only download the same blocked executable again.
+func repairVenv(req Request) error {
 	venv := platform.RuntimeVenvDir(req.RuntimeDir)
 	if !platform.Exists(venv) {
-		return
+		return nil
 	}
 
 	python := platform.RuntimeVenvPython(req.RuntimeDir)
@@ -663,11 +667,16 @@ func repairVenv(req Request) {
 	defer cancel()
 
 	// `pass` is enough: the question is only whether the interpreter starts.
-	if err := exec.CommandContext(ctx, python, "-c", "pass").Run(); err == nil {
-		return
+	output, err := exec.CommandContext(ctx, python, "-c", "pass").CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	if ApplicationControlBlocked(err) || applicationControlMessage(string(output)) {
+		return fmt.Errorf("the installed Python cannot start: An Application Control policy has blocked this file: %w: %s", err, platform.LastLines(string(output), 3))
 	}
 
 	_ = os.RemoveAll(venv)
+	return nil
 }
 
 // bytes renders a size the way the interface does.

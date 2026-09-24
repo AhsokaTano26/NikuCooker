@@ -23,3 +23,14 @@ func TestDoctorPrioritisesRestoringADamagedReleaseArchive(t *testing.T) {
 		t.Fatalf("fix does not put archive restoration before system installation: %q", fix)
 	}
 }
+
+func TestDoctorDoesNotRecommendReinstallForApplicationControl(t *testing.T) {
+	result := runtimeExecutionFailure(`D:\niku\runtime\venv\Scripts\python.exe`,
+		errors.New("An Application Control policy has blocked this file."), "")
+	if result.Status != "fail" || !strings.Contains(result.Fix, "CodeIntegrity") {
+		t.Fatalf("diagnosis = %+v", result)
+	}
+	if strings.Contains(strings.ToLower(result.Fix), "install it again") {
+		t.Fatalf("policy block was treated as a damaged environment: %+v", result)
+	}
+}

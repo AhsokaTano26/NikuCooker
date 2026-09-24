@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -213,6 +214,68 @@ func TestAFailureCarriesUvsOwnWords(t *testing.T) {
 	}
 	if state.Remediation == "" {
 		t.Error("no remediation was offered for a certificate failure")
+	}
+}
+
+// An OS execution-policy block is not a damaged environment. Retrying must
+// leave its files intact and avoid another download until the policy changes.
+func TestApplicationControlBlockPreservesEnvironment(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the blocked interpreter fixture is a shell script")
+	}
+
+	m := NewManager(nil)
+	req, logPath := request(t, fakeUV(t, aWorkingSync))
+	venv := platform.RuntimeVenvDir(req.RuntimeDir)
+	if err := os.MkdirAll(filepath.Dir(platform.RuntimeVenvPython(req.RuntimeDir)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	blocked := []byte("#!/bin/sh\necho 'An Application Control policy has blocked this file.' >&2\nexit 1\n")
+	if err := os.WriteFile(platform.RuntimeVenvPython(req.RuntimeDir), blocked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(req); err != nil {
+		t.Fatal(err)
+	}
+
+	state := wait(t, m)
+	if state.Status != StatusFailed || state.Phase != PhaseInterpreter {
+		t.Fatalf("state = %+v, want interpreter failure", state)
+	}
+	if state.ErrorCode != "PROVISION_APP_CONTROL" {
+		t.Errorf("error code = %q", state.ErrorCode)
+	}
+	if !strings.Contains(state.Remediation, "CodeIntegrity") {
+		t.Errorf("remediation = %q, want Windows policy diagnosis", state.Remediation)
+	}
+	if _, err := os.Stat(venv); err != nil {
+		t.Errorf("blocked environment was removed: %v", err)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(log), "python install") || strings.Contains(string(log), "sync") {
+		t.Errorf("a blocked environment caused another download: %s", log)
+	}
+}
+
+func TestApplicationControlFailureHasSpecificCodeAndRemedy(t *testing.T) {
+	message := "the installed environment does not work: fork/exec D:\\data\\runtime\\venv\\Scripts\\python.exe: An Application Control policy has blocked this file."
+	if got := errorCode(message); got != "PROVISION_APP_CONTROL" {
+		t.Errorf("errorCode = %q", got)
+	}
+	if got := remedy(message); !strings.Contains(got, "CodeIntegrity") {
+		t.Errorf("remedy = %q", got)
+	}
+}
+
+func TestApplicationControlBlockedRecognisesWindowsProcessDenial(t *testing.T) {
+	if !ApplicationControlBlocked(syscall.Errno(4551)) {
+		t.Error("Windows application-control errno was not recognised")
+	}
+	if ApplicationControlBlocked(os.ErrNotExist) {
+		t.Error("a missing interpreter was mistaken for an application-control block")
 	}
 }
 

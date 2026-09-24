@@ -368,12 +368,8 @@ func checkRuntime(application *app.App) check {
 		}
 	}
 
-	if err := exec.Command(python, "-c", "pass").Run(); err != nil {
-		return check{
-			Name: "AI runtime", Status: "fail",
-			Detail: fmt.Sprintf("%s exists but will not run: %v", python, err),
-			Fix:    "install it again from the System page of the interface",
-		}
+	if output, err := exec.Command(python, "-c", "pass").CombinedOutput(); err != nil {
+		return runtimeExecutionFailure(python, err, string(output))
 	}
 
 	manifest, err := provision.ReadManifest(platform.RuntimeManifestPath(runtimeDir))
@@ -405,6 +401,21 @@ func checkRuntime(application *app.App) check {
 		Status: "ok",
 		Detail: fmt.Sprintf("%s (built %s, %s)", python, manifest.CreatedAt.Format("2006-01-02"), accelerator),
 	}
+}
+
+func runtimeExecutionFailure(python string, err error, output string) check {
+	failure := fmt.Errorf("%w: %s", err, output)
+	result := check{
+		Name: "AI runtime", Status: "fail",
+		Detail: fmt.Sprintf("%s exists but will not run: %v", python, failure),
+		Fix:    "install it again from the System page of the interface",
+	}
+	if provision.ApplicationControlBlocked(failure) {
+		result.Fix = "Windows Application Control blocked Python. Check event 3077 in " +
+			"Microsoft-Windows-CodeIntegrity/Operational to identify the policy; " +
+			"address the policy before retrying. Reinstallation alone will not help."
+	}
+	return result
 }
 
 func checkPython(ctx context.Context, app *app.App) check {
