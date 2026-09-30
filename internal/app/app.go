@@ -349,6 +349,10 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	}
 
 	application.sweepUploads()
+	if err := application.recoverInterruptedJobs(ctx, ""); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 
 	return application, nil
 }
@@ -920,20 +924,16 @@ type RunResult struct {
 // the work is done. The HTTP API uses Start, which returns immediately and
 // leaves the run to report itself over the event stream.
 func (a *App) Run(ctx context.Context, opts RunOptions) (*RunResult, error) {
-	prepared, err := a.prepare(ctx, opts)
+	prepared, jobCtx, err := a.prepareExecution(ctx, ctx, opts)
 	if err != nil {
 		return nil, err
 	}
 
-	jobCtx, err := a.Scheduler.Begin(ctx, prepared.ProjectID, prepared.JobID)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := a.Jobs.Create(ctx, jobFor(prepared.JobID, prepared.ProjectID, opts)); err != nil {
+	if err := a.Jobs.CreateOwned(ctx, jobFor(prepared.JobID, prepared.ProjectID, opts)); err != nil {
 		a.Scheduler.Finish(prepared.ProjectID)
 		return nil, err
 	}
+	a.sweepExecutionTemps(prepared.ProjectID)
 
 	// Executed rather than launched: the caller passed an observer for its own
 	// progress display, and it expects this call to return when the work is

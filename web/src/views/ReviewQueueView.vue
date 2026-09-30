@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
 import { ApiError, api } from '@/api/client'
@@ -30,6 +30,8 @@ const findings = useAsync(() =>
  * to see the line. Fetching per finding would be a request per row.
  */
 const lines = useAsync(() => api.segments.list(projectId.value, { limit: 500 }))
+
+watch(severity, () => void findings.run())
 
 const lineById = computed(() => {
   const map = new Map<string, Segment>()

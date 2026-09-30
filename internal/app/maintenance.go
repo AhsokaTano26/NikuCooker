@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/AhsokaTano26/NikuCooker/internal/events"
+	"github.com/AhsokaTano26/NikuCooker/internal/jobs"
 	"github.com/AhsokaTano26/NikuCooker/internal/logging"
 	"github.com/AhsokaTano26/NikuCooker/internal/project"
 )
@@ -114,6 +116,10 @@ func (a *App) expireProjects(ctx context.Context, days int) {
 	if days <= 0 {
 		return
 	}
+	if err := a.recoverInterruptedJobs(ctx, ""); err != nil {
+		a.log.Warn("could not recover interrupted jobs", "error", err)
+		return
+	}
 
 	idle, err := a.Projects.IdleSince(ctx, time.Duration(days)*24*time.Hour)
 	if err != nil {
@@ -122,20 +128,23 @@ func (a *App) expireProjects(ctx context.Context, days int) {
 	}
 
 	for _, candidate := range idle {
-		// A project being worked on right now is not idle, whatever its
-		// timestamps say: the timestamps are written when a run is created, and
-		// a long run started yesterday would otherwise be deleted from under
-		// itself.
-		if _, running := a.Scheduler.Running(candidate.ID); running {
+		bytes, _ := project.TotalBytes(a.dataDir, candidate.ID)
+		deleted := false
+		err := a.Scheduler.WithIdle(candidate.ID, func() error {
+			var err error
+			deleted, err = a.Projects.DeleteIfIdle(ctx, candidate.ID, time.Duration(days)*24*time.Hour)
+			return err
+		})
+		if errors.Is(err, jobs.ErrAlreadyRunning) {
 			a.log.Debug("skipping a project that is running", "project_id", candidate.ID)
 			continue
 		}
-
-		bytes, _ := project.TotalBytes(a.dataDir, candidate.ID)
-
-		if err := a.Projects.Delete(ctx, candidate.ID, true); err != nil {
+		if err != nil {
 			a.log.Error("could not delete an idle project",
 				"project_id", candidate.ID, "name", candidate.Name, "error", err)
+			continue
+		}
+		if !deleted {
 			continue
 		}
 

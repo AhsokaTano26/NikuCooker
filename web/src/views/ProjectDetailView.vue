@@ -8,7 +8,7 @@ import AppButton from '@/components/AppButton.vue'
 import { formatBytes, formatDuration, formatTime, useAsync } from '@/composables/useAsync'
 import { pipelineProgress } from '@/composables/workbench'
 import { useEventStore, type ServerEvent } from '@/stores/events'
-import type { PipelineView, StageStatus, StageView } from '@/types/api'
+import type { JobStatus, PipelineView, StageStatus, StageView } from '@/types/api'
 
 const route = useRoute()
 const events = useEventStore()
@@ -125,9 +125,16 @@ function onStageProgress(event: ServerEvent): void {
 }
 
 function onJobStatus(event: ServerEvent): void {
-  const data = event.data as { status?: string }
+  const data = event.data as { status?: JobStatus; progress?: number }
   if (data.status === undefined) return
-
+  const view = current.value
+  if (view?.job && (!event.job_id || event.job_id === view.job.id)) {
+    live.value = {
+      ...view,
+      job: { ...view.job, status: data.status, progress: data.progress ?? view.job.progress },
+    }
+  }
+  void refreshPipeline()
   void project.run()
 
   // The files are published just before this event is emitted, so this is the
@@ -188,6 +195,7 @@ watch(projectId, () => {
 })
 
 const running = computed(() => current.value?.job?.status === 'running')
+const busy = computed(() => ['pending', 'running', 'paused'].includes(current.value?.job?.status ?? ''))
 const progressSummary = computed(() => pipelineProgress(current.value))
 const activeStage = computed(() => current.value?.stages.find((stage) => stage.status === 'running'))
 const runButtonLabel = computed(() => current.value?.job ? '重新运行全部流程' : '开始处理')
@@ -197,12 +205,23 @@ const progressTone = computed(() => {
   return 'bg-status-running'
 })
 
+let pipelineRefresh = 0
+
+async function refreshPipeline(): Promise<void> {
+  const refresh = ++pipelineRefresh
+  const id = projectId.value
+  await pipeline.run()
+  if (refresh === pipelineRefresh && projectId.value === id && !pipeline.error.value && pipeline.data.value) {
+    live.value = pipeline.data.value
+  }
+}
+
 async function rerunStage(stage: string): Promise<void> {
   acting.value = true
   actionError.value = null
   try {
     await api.run.runStage(projectId.value, stage, true)
-    await pipeline.run()
+    await refreshPipeline()
   } catch (cause) {
     actionError.value = cause instanceof ApiError ? cause.message : String(cause)
   } finally {
@@ -230,7 +249,7 @@ async function cancel(): Promise<void> {
   try {
     await api.run.cancel(projectId.value)
     await project.run()
-    await pipeline.run()
+    await refreshPipeline()
   } catch (cause) {
     actionError.value = cause instanceof ApiError ? cause.message : String(cause)
   } finally {
@@ -291,7 +310,7 @@ const STATUS_LABEL: Record<StageStatus, string> = {
 
         <div class="flex flex-wrap gap-2">
           <AppButton
-            v-if="!running"
+            v-if="!busy"
             data-test="rerun-project"
             :variant="current?.job ? 'secondary' : 'primary'"
             :disabled="acting"
@@ -392,7 +411,7 @@ const STATUS_LABEL: Record<StageStatus, string> = {
           <p class="text-sm text-ink-muted">
             {{ running ? '任务完成后，可下载的字幕和视频会出现在这里。' : '最近一次运行没有生成可下载文件。' }}
           </p>
-          <p v-if="!running" class="mt-1 text-xs text-ink-faint">可查看处理阶段是否被跳过或失败。</p>
+          <p v-if="!busy" class="mt-1 text-xs text-ink-faint">可查看处理阶段是否被跳过或失败。</p>
         </div>
 
         <p v-if="outputs.data.value?.items.length" class="border-t border-line px-4 py-2 text-xs text-ink-faint">
@@ -429,10 +448,10 @@ const STATUS_LABEL: Record<StageStatus, string> = {
             v-else
             data-test="generate-final-outputs"
             variant="primary"
-            :disabled="acting || running"
+            :disabled="acting || busy"
             @click="start"
           >
-            {{ acting || running ? '生成中…' : '生成最终成品' }}
+            {{ acting || busy ? '生成中…' : '生成最终成品' }}
           </AppButton>
         </div>
 
@@ -485,7 +504,7 @@ const STATUS_LABEL: Record<StageStatus, string> = {
                 v-if="stage.status === 'failed'"
                 variant="ghost"
                 size="sm"
-                :disabled="acting || running"
+                :disabled="acting || busy"
                 @click="rerunStage(stage.name)"
               >
                 重跑此阶段

@@ -18,9 +18,8 @@ type Language struct {
 
 	// SentenceEnders end a complete thought. A split here is always correct.
 	//
-	// Closing brackets are included for CJK because they are unambiguous: a
-	// word ending 」 or ）has ended its sentence whether or not the terminator
-	// survived tokenisation.
+	// A closing quote or bracket alone is not a sentence end: it may surround
+	// a name, quoted word, or aside inside a continuing phrase.
 	SentenceEnders string
 
 	// ClauseEnders mark a boundary inside a sentence. A split here is not ideal
@@ -49,17 +48,17 @@ type Language struct {
 var languages = map[string]Language{
 	"ja": {
 		Code:           "ja",
-		SentenceEnders: "。．！？!?…‥」』）】〕》〉",
+		SentenceEnders: "。．！？!?…‥",
 		ClauseEnders:   "、，,；;：:",
-		Closers:        ")\"'”’",
+		Closers:        ")\"'”’」』）】〕》〉",
 		Particles:      "はがをにでとへもやのねよかわぞぜさ",
 		MaxChars:       24,
 	},
 	"zh": {
 		Code:           "zh",
-		SentenceEnders: "。！？!?…」』）】》〉",
+		SentenceEnders: "。！？!?…",
 		ClauseEnders:   "，、；：",
-		Closers:        ")\"'”’",
+		Closers:        ")\"'”’」』）】》〉",
 		Particles:      "",
 		MaxChars:       24,
 	},

@@ -24,6 +24,11 @@ character:
   narrator.
 - **Continuity.** These lines sit next to each other. Make them sound like one
   conversation rather than a list of sentences.
+- **Cue boundaries.** Review adjacent Chinese lines together. Repair a word or
+  compound name whose first character was stranded in the preceding cue; use
+  complete Chinese phrases across the existing ids, in source order and close
+  to the corresponding Japanese meaning. Do not carry a later sentence into an
+  earlier cue. Complete short replies such as “好” and “嗯” can stay short.
 
 ## What not to change
 

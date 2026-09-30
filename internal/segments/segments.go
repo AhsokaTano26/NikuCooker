@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -99,7 +100,8 @@ type Record struct {
 	//
 	// The stored finding rather than the rule's output, because a client needs
 	// an identity to resolve a finding by and a rule has none to give.
-	QC []qc.StoredFinding `json:"qc,omitempty"`
+	QC           []qc.StoredFinding `json:"qc,omitempty"`
+	legacySplice bool
 }
 
 // EffectiveText is what a viewer reads.
@@ -135,15 +137,15 @@ func NewRepository(db *database.DB) *Repository { return &Repository{db: db} }
 
 const columns = `id, ordinal, start, end, speaker, source_language, target_language,
 	source_text, translated_text, words_json, asr_confidence, translation_confidence,
-	cps, needs_review, review_state, is_edited, tags_json, metadata_json`
+	cps, needs_review, review_state, is_edited, tags_json, metadata_json, seg_artifact_id, trans_artifact_id`
 
 // ReplaceFromArtifacts writes a run's output as the project's current lines.
 //
-// Existing rows are matched by ordinal and updated in place, so that review
-// state a user has already set survives a re-run, and an edited line is never
-// overwritten by the pipeline that produced it. Rows beyond the new line count
-// are deleted: the transcript got shorter, and leaving orphans behind would show
-// a user lines that no longer exist.
+// Existing rows are matched by ordinal and source text. Human fields survive
+// while that source is unchanged; translations and review decisions additionally
+// require the target language to match. A manually split or merged transcript
+// keeps its structure rather than being replaced by the artifact's old ordinals.
+// Otherwise rows beyond the new line count are removed.
 func (r *Repository) ReplaceFromArtifacts(
 	ctx context.Context,
 	projectID string,
@@ -160,35 +162,42 @@ func (r *Repository) ReplaceFromArtifacts(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	existing, err := r.tailFrom(ctx, tx, projectID, 1)
+	if err != nil {
+		return err
+	}
+	// A user's split or merge changes positional identities. Applying the old
+	// artifact by ordinal would undo that structure and attach edits to other text.
+	if recordManualStructure(existing, set) && sameSourceLanguage(existing, set) && !sameRecordStructure(existing, set) {
+		if err := updateStructuredLanguages(ctx, tx, projectID, existing, set); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+
+	sameSource := "segments.source_text = excluded.source_text AND segments.source_language = excluded.source_language"
+	sameLine := sameSource + " AND segments.target_language = excluded.target_language"
+	preserve := "segments.is_edited = 1 AND " + sameSource
+	preserveTranslation := "segments.is_edited = 1 AND " + sameLine
+	updates := []string{"ordinal = excluded.ordinal", "source_language = excluded.source_language", "target_language = excluded.target_language", "source_text = excluded.source_text", "updated_at = excluded.updated_at"}
+	for _, field := range []string{"start", "end", "speaker", "words_json", "asr_confidence", "tags_json", "metadata_json", "seg_artifact_id"} {
+		updates = append(updates, field+" = CASE WHEN "+preserve+" THEN segments."+field+" ELSE excluded."+field+" END")
+	}
+	for _, field := range []string{"translation_confidence", "cps", "needs_review", "translated_text", "trans_artifact_id"} {
+		updates = append(updates, field+" = CASE WHEN "+preserveTranslation+" THEN segments."+field+" ELSE excluded."+field+" END")
+	}
+	updates = append(updates,
+		"review_state = CASE WHEN "+sameLine+" THEN segments.review_state ELSE 'none' END",
+		"is_edited = CASE WHEN "+sameSource+" THEN segments.is_edited ELSE 0 END")
 	statement, err := tx.PrepareContext(ctx, `
-		INSERT INTO segments (
-			id, project_id, ordinal, start, end, speaker,
-			source_language, target_language, source_text, translated_text,
-			words_json, asr_confidence, translation_confidence, cps,
-			needs_review, review_state, is_edited, tags_json, metadata_json,
-			seg_artifact_id, trans_artifact_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', 0, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-			ordinal = excluded.ordinal,
-			start = excluded.start, end = excluded.end,
-			speaker = excluded.speaker,
-			source_text = excluded.source_text,
-			words_json = excluded.words_json,
-			asr_confidence = excluded.asr_confidence,
-			cps = excluded.cps,
-			needs_review = excluded.needs_review,
-			tags_json = excluded.tags_json,
-			metadata_json = excluded.metadata_json,
-			seg_artifact_id = excluded.seg_artifact_id,
-			updated_at = excluded.updated_at,
-			-- A line a human edited keeps its text. The pipeline that produced
-			-- the previous version has no authority over the correction, and a
-			-- re-run silently reverting it is the single most destructive thing
-			-- this function could do.
-			translated_text = CASE WHEN segments.is_edited = 1
-				THEN segments.translated_text ELSE excluded.translated_text END,
-			trans_artifact_id = CASE WHEN segments.is_edited = 1
-				THEN segments.trans_artifact_id ELSE excluded.trans_artifact_id END`)
+  INSERT INTO segments (
+   id, project_id, ordinal, start, end, speaker,
+   source_language, target_language, source_text, translated_text,
+   words_json, asr_confidence, translation_confidence, cps,
+   needs_review, review_state, is_edited, tags_json, metadata_json,
+   seg_artifact_id, trans_artifact_id, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', 0, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(id) DO UPDATE SET `+strings.Join(updates, ", "))
 	if err != nil {
 		return fmt.Errorf("segments: prepare: %w", err)
 	}
@@ -196,7 +205,25 @@ func (r *Repository) ReplaceFromArtifacts(
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 
+	existingByOrdinal := make(map[int]Record, len(existing))
+	for _, record := range existing {
+		existingByOrdinal[record.Ordinal] = record
+	}
 	for i, segment := range set.Segments {
+		copy := *segment
+		if copy.SourceLanguage == "" {
+			copy.SourceLanguage = set.SourceLanguage
+		}
+		if copy.TargetLanguage == "" {
+			copy.TargetLanguage = set.TargetLanguage
+		}
+		segment = &copy
+		if old, ok := existingByOrdinal[i+1]; ok && old.IsEdited && old.SourceText == segment.SourceText && old.SourceLanguage == segment.SourceLanguage && old.TargetLanguage != segment.TargetLanguage {
+			copy := *segment
+			copy.Start, copy.End = old.Start, old.End
+			copy.RecomputeCPS()
+			segment = &copy
+		}
 		ordinal := i + 1
 		id := DeriveID(projectID, ordinal)
 
@@ -327,6 +354,12 @@ func OrdinalMap(projectID string, set *subtitle.Set) map[string]string {
 
 // ListQuery filters a page of lines.
 type ListQuery struct {
+	// AtTime selects every cue active at the playback position; its end is exclusive.
+	AtTime *float64
+
+	// QCSeverity filters lines with an unresolved finding of this severity.
+	QCSeverity string
+
 	Limit  int
 	Offset int
 
@@ -343,12 +376,28 @@ type ListQuery struct {
 
 // List returns a page of lines and the total matching count.
 func (r *Repository) List(ctx context.Context, projectID string, query ListQuery) ([]Record, int, error) {
+	switch qc.Severity(query.QCSeverity) {
+	case "", qc.SeverityInfo, qc.SeverityWarning, qc.SeverityError:
+	default:
+		return nil, 0, fmt.Errorf("%w: qc severity must be info, warning or error", ErrInvalid)
+	}
+	if query.AtTime != nil && (*query.AtTime < 0 || math.IsNaN(*query.AtTime) || math.IsInf(*query.AtTime, 0)) {
+		return nil, 0, fmt.Errorf("%w: playback time must be finite and nonnegative", ErrInvalid)
+	}
 	if query.Limit <= 0 || query.Limit > 500 {
 		query.Limit = 100
 	}
 
 	where := []string{"project_id = ?"}
 	args := []any{projectID}
+	if query.QCSeverity != "" {
+		where = append(where, `EXISTS (SELECT 1 FROM qc_results q WHERE q.project_id = segments.project_id AND q.segment_id = segments.id AND q.severity = ? AND q.resolved = 0)`)
+		args = append(args, query.QCSeverity)
+	}
+	if query.AtTime != nil {
+		where = append(where, "start <= ? AND end > ?")
+		args = append(args, *query.AtTime, *query.AtTime)
+	}
 
 	if query.NeedsReview {
 		where = append(where, "needs_review = 1")
@@ -460,6 +509,8 @@ func scanRecord(row scanner) (*Record, error) {
 		isEdited        int
 		tagsJSON        string
 		metadataJSON    string
+		segArtifact     sql.NullString
+		transArtifact   sql.NullString
 	)
 
 	err := row.Scan(
@@ -467,7 +518,7 @@ func scanRecord(row scanner) (*Record, error) {
 		&record.SourceLanguage, &record.TargetLanguage,
 		&record.SourceText, &translated, &wordsJSON,
 		&asrConfidence, &transConfidence, &cps,
-		&needsReview, &reviewState, &isEdited, &tagsJSON, &metadataJSON,
+		&needsReview, &reviewState, &isEdited, &tagsJSON, &metadataJSON, &segArtifact, &transArtifact,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -500,6 +551,7 @@ func scanRecord(row scanner) (*Record, error) {
 	record.NeedsReview = needsReview != 0
 	record.ReviewState = ReviewState(reviewState)
 	record.IsEdited = isEdited != 0
+	record.legacySplice = !segArtifact.Valid && !transArtifact.Valid
 
 	record.Words = []subtitle.WordTimestamp{}
 	if wordsJSON != "" {
@@ -637,6 +689,9 @@ func (r *Repository) CurrentLines(ctx context.Context, projectID string) (*subti
 			NeedsReview:           record.NeedsReview,
 			Tags:                  record.Tags,
 			Metadata:              record.Metadata,
+		}
+		if record.legacySplice {
+			segment.Metadata = legacyMetadata(segment.Metadata, record.IsEdited)
 		}
 		if segment.Tags == nil {
 			segment.Tags = []string{}

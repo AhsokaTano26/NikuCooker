@@ -112,6 +112,27 @@ func (c *HFClient) DownloadFile(
 	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
 		return 0, fmt.Errorf("models: create %s: %w", filepath.Dir(destination), err)
 	}
+	root, err := os.OpenRoot(filepath.Dir(destination))
+	if err != nil {
+		return 0, fmt.Errorf("models: open download directory: %w", err)
+	}
+	defer root.Close()
+	return c.downloadFile(ctx, repo, file, root, filepath.Base(destination), onProgress)
+}
+
+// downloadFile confines all cache operations to an already-open model root.
+// Unlike validating strings or inspecting symlinks first, Root also protects
+// against a directory or partial file being replaced while a download runs.
+func (c *HFClient) downloadFile(
+	ctx context.Context,
+	repo, file string,
+	root *os.Root,
+	destination string,
+	onProgress func(written, total int64),
+) (int64, error) {
+	if err := root.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		return 0, fmt.Errorf("models: create download directory: %w", err)
+	}
 
 	// A .partial file rather than the destination itself: a half-written
 	// model.bin that looks complete is worse than no file at all, because the
@@ -119,7 +140,7 @@ func (c *HFClient) DownloadFile(
 	partial := destination + ".partial"
 
 	var offset int64
-	if info, err := os.Stat(partial); err == nil {
+	if info, err := root.Stat(partial); err == nil {
 		offset = info.Size()
 	}
 
@@ -159,7 +180,7 @@ func (c *HFClient) DownloadFile(
 		flags |= os.O_TRUNC
 	}
 
-	out, err := os.OpenFile(partial, flags, 0o644)
+	out, err := root.OpenFile(partial, flags, 0o644)
 	if err != nil {
 		return 0, fmt.Errorf("models: open %s: %w", partial, err)
 	}
@@ -207,7 +228,7 @@ func (c *HFClient) DownloadFile(
 
 	// Renamed only once complete, so a model directory is either whole or
 	// absent — never half-populated in a way that looks usable.
-	if err := os.Rename(partial, destination); err != nil {
+	if err := root.Rename(partial, destination); err != nil {
 		return written, fmt.Errorf("models: publish %s: %w", destination, err)
 	}
 	return written, nil

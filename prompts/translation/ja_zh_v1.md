@@ -21,6 +21,16 @@ not switch between variants of them:
 
 {{.StyleGuidance}}
 
+Read adjacent source lines together before wording their translations. When a
+sentence spans several ids, choose Chinese phrase boundaries jointly instead
+of copying Japanese token boundaries. Keep a Chinese word, compound name, or
+negation with the phrase it belongs to: never put its first character at the
+end of one cue and its remaining characters at the start of the next cue.
+Assign readable phrases to the existing ids in source order, keeping each
+phrase close to its source meaning. Do not move a later sentence into an
+earlier cue. A complete short reply such as “好” or “嗯” is valid; do not pad it
+just to make a line longer.
+
 ## Surrounding lines
 
 These are here so you can follow the conversation. Do NOT translate them, and do

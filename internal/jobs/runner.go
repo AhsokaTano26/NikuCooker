@@ -93,6 +93,18 @@ func (s *Scheduler) Running(projectID string) (string, bool) {
 	return execution.jobID, true
 }
 
+// WithIdle performs a destructive operation only while no execution owns the
+// project. Holding the scheduler lock also prevents a new execution from
+// starting between the check and the operation. fn must not call Scheduler.
+func (s *Scheduler) WithIdle(projectID string, fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if existing, ok := s.running[projectID]; ok {
+		return fmt.Errorf("%w (job %s)", ErrAlreadyRunning, existing.jobID)
+	}
+	return fn()
+}
+
 // ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------

@@ -360,14 +360,16 @@ func (t *Translator) plan(
 		}
 
 		key, err := DeriveKey(KeyInputs{
-			Source:        normaliseSource(segment.SourceText),
-			Revision:      revision,
-			Style:         opts.Style,
-			Provider:      t.providerName,
-			Model:         t.client.Model(),
-			PromptVersion: promptVersion,
-			ContextHash:   contextHash,
-			GlossaryHash:  glossaryHash,
+			Source:         normaliseSource(segment.SourceText),
+			SourceLanguage: opts.SourceLanguage,
+			TargetLanguage: opts.TargetLanguage,
+			Revision:       revision,
+			Style:          opts.Style,
+			Provider:       t.providerName,
+			Model:          t.client.Model(),
+			PromptVersion:  promptVersion,
+			ContextHash:    contextHash,
+			GlossaryHash:   glossaryHash,
 		})
 		if err != nil {
 			return nil, err

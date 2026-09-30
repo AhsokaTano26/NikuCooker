@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -272,7 +273,7 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.app.Projects.Delete(r.Context(), id, deleteFiles); err != nil {
+	if err := s.app.DeleteProject(r.Context(), id, deleteFiles); err != nil {
 		s.fail(w, classify(err))
 		return
 	}
@@ -426,6 +427,20 @@ func (s *Server) listSegments(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, apiErr)
 		return
 	}
+	desc, apiErr := queryBool(r, "desc", false)
+	if apiErr != nil {
+		s.fail(w, apiErr)
+		return
+	}
+	var atTime *float64
+	if raw, present := r.URL.Query()["at_time"]; present {
+		value, err := strconv.ParseFloat(raw[0], 64)
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+			s.fail(w, Invalid("at_time must be a finite, non-negative number of seconds"))
+			return
+		}
+		atTime = &value
+	}
 
 	records, total, err := s.app.Segments.List(r.Context(), id, segments.ListQuery{
 		Limit:       limit,
@@ -433,6 +448,9 @@ func (s *Server) listSegments(w http.ResponseWriter, r *http.Request) {
 		NeedsReview: needsReview,
 		Search:      r.URL.Query().Get("q"),
 		Order:       r.URL.Query().Get("order"),
+		Desc:        desc,
+		AtTime:      atTime,
+		QCSeverity:  r.URL.Query().Get("qc_severity"),
 	})
 	if err != nil {
 		s.fail(w, classify(err))

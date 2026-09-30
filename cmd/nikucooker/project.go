@@ -259,7 +259,7 @@ unrecoverable.`,
 				return fmt.Errorf("refusing to delete without --force")
 			}
 
-			if err := application.Projects.Delete(cmd.Context(), id, !keepFiles); err != nil {
+			if err := application.DeleteProject(cmd.Context(), id, !keepFiles); err != nil {
 				return err
 			}
 

@@ -311,9 +311,8 @@ type Retention struct {
 	// ProjectDays deletes a project — files and row — that has not been
 	// created, edited or run for this many days. Zero disables it.
 	//
-	// Measured against the most recent of the project's own timestamp and its
-	// last run, because running a project does not touch its row: a project
-	// made last year and run yesterday is a project in use.
+	// Measured against project updates, subtitle edits, glossary changes,
+	// review resolutions and the latest job activity.
 	ProjectDays int `yaml:"project_days"`
 
 	// LogDays deletes a run's log file after this many days. Zero disables it.

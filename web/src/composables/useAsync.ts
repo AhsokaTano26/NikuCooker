@@ -32,15 +32,19 @@ export function useAsync<T>(loader: () => Promise<T>): AsyncState<T> {
   const error = ref<string | null>(null)
   const errorCode = ref<string | null>(null)
   const loading = ref(false)
+  let requestGeneration = 0
 
   async function run(): Promise<void> {
+    const generation = ++requestGeneration
     loading.value = true
     error.value = null
     errorCode.value = null
 
     try {
-      data.value = await loader()
+      const result = await loader()
+      if (generation === requestGeneration) data.value = result
     } catch (cause) {
+      if (generation !== requestGeneration) return
       if (cause instanceof ApiError) {
         error.value = cause.message
         errorCode.value = cause.code
@@ -52,7 +56,7 @@ export function useAsync<T>(loader: () => Promise<T>): AsyncState<T> {
         errorCode.value = 'UNEXPECTED'
       }
     } finally {
-      loading.value = false
+      if (generation === requestGeneration) loading.value = false
     }
   }
 

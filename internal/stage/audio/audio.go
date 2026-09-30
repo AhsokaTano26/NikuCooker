@@ -40,7 +40,12 @@ func (s *Stage) Spec() stage.Spec {
 }
 
 // ConfigSubtree returns the audio settings.
-func (s *Stage) ConfigSubtree(cfg *config.Config) any { return cfg.Audio }
+func (s *Stage) ConfigSubtree(cfg *config.Config) any {
+	return struct {
+		Audio    config.Audio
+		Language string
+	}{cfg.Audio, cfg.ASR.Language}
+}
 
 // Fingerprint returns nothing: this stage's only inputs are its configuration
 // and the probe artifact, and both are already in the key.

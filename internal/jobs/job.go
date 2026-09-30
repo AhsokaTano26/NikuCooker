@@ -196,6 +196,10 @@ func NewRepository(db *database.DB) *Repository { return &Repository{db: db} }
 
 // Create records a new job.
 func (r *Repository) Create(ctx context.Context, job *Job) error {
+	return r.create(ctx, job, nil)
+}
+
+func (r *Repository) create(ctx context.Context, job *Job, owner *jobOwner) error {
 	if job.ID == "" {
 		job.ID = uuid.Must(uuid.NewV7()).String()
 	}
@@ -206,15 +210,34 @@ func (r *Repository) Create(ctx context.Context, job *Job) error {
 		job.Status = StatusPending
 	}
 
-	_, err := r.db.Write.ExecContext(ctx, `
+	var ownerPID, ownerCreated any
+	if owner != nil {
+		ownerPID, ownerCreated = owner.pid, owner.created
+	}
+	query := `
 		INSERT INTO jobs (id, project_id, kind, target_stage, force, status, progress,
-		                  error_code, error_message, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                  error_code, error_message, created_at, owner_pid, owner_create_time)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`
+	args := []any{
 		job.ID, job.ProjectID, string(job.Kind), nullable(job.TargetStage), boolToInt(job.Force),
 		string(job.Status), job.Progress, nullable(job.ErrorCode), nullable(job.ErrorMessage),
-		formatTime(job.CreatedAt))
+		formatTime(job.CreatedAt), ownerPID, ownerCreated}
+	if owner != nil {
+		query += ` WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE project_id = ? AND status IN ('pending','running','paused'))`
+		args = append(args, job.ProjectID)
+	}
+	result, err := r.db.Write.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("jobs: create: %w", err)
+	}
+	if owner != nil {
+		count, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("jobs: read creation result: %w", err)
+		}
+		if count == 0 {
+			return ErrAlreadyRunning
+		}
 	}
 	return nil
 }

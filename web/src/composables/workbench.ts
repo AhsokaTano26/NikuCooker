@@ -5,13 +5,18 @@ export function findActiveSegmentIndex(lines: Segment[], time: number): number {
   let low = 0
   let high = lines.length - 1
 
+  // Find the last line whose start has been reached. End times need not be
+  // monotonic: an earlier long subtitle may outlive several later short ones.
   while (low <= high) {
     const middle = Math.floor((low + high) / 2)
     const line = lines[middle]
     if (line === undefined) return -1
-    if (time < line.start) high = middle - 1
-    else if (time >= line.end) low = middle + 1
-    else return middle
+    if (line.start <= time) low = middle + 1
+    else high = middle - 1
+  }
+  for (let index = high; index >= 0; index--) {
+    const line = lines[index]
+    if (line && time < line.end) return index
   }
   return -1
 }

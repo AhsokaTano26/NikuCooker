@@ -330,7 +330,7 @@ func classify(err error) *Error {
 		return NotFound("upload")
 	case errors.Is(err, jobs.ErrNotFound):
 		return NotFound("job")
-	case errors.Is(err, jobs.ErrAlreadyRunning):
+	case errors.Is(err, jobs.ErrAlreadyRunning), errors.Is(err, project.ErrInUse):
 		return conflict(CodeAlreadyRun, "this project is already running")
 	case errors.Is(err, provider.ErrNotConfigured):
 		// A configuration problem the user can fix, and the message names what

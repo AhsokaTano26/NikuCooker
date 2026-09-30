@@ -172,6 +172,14 @@ func IDForKey(key string) string {
 	return IDFPrefix + key[:IDFLength]
 }
 
+// IDForProjectKey keeps content addresses project-local while giving database
+// rows globally distinct identifiers. Legacy identifiers remain valid when a
+// store reuses an existing row.
+func IDForProjectKey(projectID, key string) string {
+	sum := sha256.Sum256([]byte(projectID + separator + key))
+	return IDForKey(hex.EncodeToString(sum[:]))
+}
+
 // ---------------------------------------------------------------------------
 // Source fingerprint
 // ---------------------------------------------------------------------------

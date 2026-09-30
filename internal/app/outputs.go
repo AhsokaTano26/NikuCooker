@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,12 +143,6 @@ func (a *App) ProjectFiles(projectID string) ([]project.FileGroup, error) {
 // with a message about a missing file rather than about a project that no
 // longer has one.
 func (a *App) RemoveFileGroup(ctx context.Context, projectID, kind string) (int64, error) {
-	if a.Scheduler.AnyRunning() {
-		if _, running := a.Scheduler.Running(projectID); running {
-			return 0, fmt.Errorf("project: a run is in progress; its files are in use")
-		}
-	}
-
 	var extra func(ctx context.Context) error
 	switch kind {
 	case project.GroupArtifacts:
@@ -163,7 +156,22 @@ func (a *App) RemoveFileGroup(ctx context.Context, projectID, kind string) (int6
 		}
 	}
 
-	return project.RemoveGroup(a.dataDir, projectID, kind, extra)
+	var removed int64
+	err := a.Scheduler.WithIdle(projectID, func() error {
+		if err := a.recoverInterruptedJobs(ctx, projectID); err != nil {
+			return err
+		}
+		active, err := a.hasActiveJob(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		if active {
+			return project.ErrInUse
+		}
+		removed, err = project.RemoveGroup(a.dataDir, projectID, kind, extra)
+		return err
+	})
+	return removed, err
 }
 
 // ProjectLogs lists a project's run logs.

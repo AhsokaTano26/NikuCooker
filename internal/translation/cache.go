@@ -23,6 +23,9 @@ type KeyInputs struct {
 	// Source is the line being translated, after normalisation.
 	Source string
 
+	SourceLanguage string
+	TargetLanguage string
+
 	// Revision is the existing translation being improved, for a revising pass.
 	// Empty for an ordinary one.
 	Revision string

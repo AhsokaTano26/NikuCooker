@@ -37,6 +37,8 @@ const total = ref(0)
 const listLoading = ref(false)
 const listError = ref<string | null>(null)
 const loadingPages = new Set<string>()
+const pageRequests = new Map<string, Promise<void>>()
+const loadedPages = new Set<string>()
 let listGeneration = 0
 
 const search = ref('')
@@ -74,25 +76,35 @@ function listQuery(offset: number): ListSegmentsQuery {
 async function loadPage(page: number): Promise<void> {
   const generation = listGeneration
   const key = `${generation}:${page}`
-  if (loadingPages.has(key)) return
+  if (loadedPages.has(key)) return
+  const pending = pageRequests.get(key)
+  if (pending) return pending
   loadingPages.add(key)
   listLoading.value = true
   listError.value = null
-  try {
-    const response = await api.segments.list(projectId.value, listQuery(page * PAGE_SIZE))
-    if (generation !== listGeneration) return
-    const next = { ...rows.value }
-    response.items.forEach((line, position) => {
-      next[page * PAGE_SIZE + position] = line
-    })
-    rows.value = next
-    total.value = response.total
-  } catch (cause) {
-    listError.value = cause instanceof ApiError ? cause.message : String(cause)
-  } finally {
-    loadingPages.delete(key)
-    listLoading.value = false
-  }
+  const request = Promise.resolve().then(async () => {
+    try {
+      const response = await api.segments.list(projectId.value, listQuery(page * PAGE_SIZE))
+      if (generation !== listGeneration) return
+      const next = { ...rows.value }
+      response.items.forEach((line, position) => {
+        next[page * PAGE_SIZE + position] = line
+      })
+      rows.value = next
+      total.value = response.total
+      loadedPages.add(key)
+    } catch (cause) {
+      if (generation === listGeneration) listError.value = cause instanceof ApiError ? cause.message : String(cause)
+    } finally {
+      loadingPages.delete(key)
+      pageRequests.delete(key)
+      if (generation === listGeneration) {
+        listLoading.value = [...loadingPages].some((pending) => pending.startsWith(`${generation}:`))
+      }
+    }
+  })
+  pageRequests.set(key, request)
+  return request
 }
 
 function ensureWindow(): void {
@@ -103,6 +115,7 @@ function ensureWindow(): void {
 
 async function resetList(): Promise<void> {
   listGeneration++
+  loadedPages.clear()
   rows.value = {}
   total.value = 0
   firstVisible.value = 0
@@ -159,6 +172,10 @@ const dirty = computed(() => {
 })
 
 async function selectLine(line: Segment, seek = true): Promise<void> {
+  if (selected.value?.id === line.id) {
+    if (seek) seekTo(line.start)
+    return
+  }
   if (dirty.value && selected.value?.id !== line.id) {
     const leave = confirm('当前字幕还有未保存修改。放弃这些修改并切换吗？')
     if (!leave) return
@@ -219,11 +236,13 @@ async function lineAction(action: 'translate' | 'split' | 'merge'): Promise<void
   try {
     if (action === 'translate') patchLine(await api.segments.translate(projectId.value, line.id))
     else if (action === 'split') {
-      await api.segments.split(projectId.value, line.id, line.start + (line.end - line.start) / 2)
+      const result = await api.segments.split(projectId.value, line.id, line.start + (line.end - line.start) / 2)
       await resetList()
+      seedDraft(Object.values(rows.value).find((item) => item.id === result.first.id) ?? result.first)
     } else if (action === 'merge') {
-      await api.segments.merge(projectId.value, line.id, true)
+      const result = await api.segments.merge(projectId.value, line.id, true)
       await resetList()
+      seedDraft(Object.values(rows.value).find((item) => item.id === result.merged.id) ?? result.merged)
     }
   } catch (cause) {
     actionError.value = cause instanceof ApiError ? cause.message : String(cause)
@@ -374,11 +393,107 @@ function onTimeUpdate(): void {
   const lines = loadedLines()
   const index = findActiveSegmentIndex(lines, player.currentTime)
   const active = index >= 0 ? lines[index] : undefined
-  if (!active || !followPlayback.value || active.id === selected.value?.id || dirty.value) return
-  seedDraft(active)
-  const absoluteIndex = Object.entries(rows.value).find(([, line]) => line.id === active.id)?.[0]
+  if (!followPlayback.value || dirty.value) return
+  const window = playbackWindow
+  if (window?.generation === listGeneration && player.currentTime >= window.from && player.currentTime < window.until) {
+    if (window.active) followLine(window.active)
+    return
+  }
+  const later = lines.find((line) => line.start > player.currentTime)
+  const previous = lines.findLast((line) => line.start <= player.currentTime)
+  const incompleteRange = lines.length < total.value && (!later || (previous && later.ordinal > previous.ordinal + 1))
+  if (!active || incompleteRange) {
+    void locatePlayback(player.currentTime)
+    return
+  }
+  followLine(active)
+}
+
+function followLine(line: Segment): void {
+  if (!followPlayback.value || dirty.value) return
+  if (line.id !== selected.value?.id) seedDraft(line)
+  const absoluteIndex = Object.entries(rows.value).find(([, item]) => item.id === line.id)?.[0]
   if (absoluteIndex !== undefined && scroller.value) {
-    scroller.value.scrollTo({ top: Math.max(0, Number(absoluteIndex) * ROW_HEIGHT - ROW_HEIGHT * 2) })
+    scroller.value.scrollTop = Math.max(0, Number(absoluteIndex) * ROW_HEIGHT - ROW_HEIGHT * 2)
+    onScroll()
+  }
+}
+
+let locatingPlayback: { generation: number; request: number } | null = null
+let playbackRequest = 0
+let playbackWindow: { generation: number; from: number; until: number; active?: Segment } | null = null
+
+function onSeeked(): void {
+  const player = mediaElement.value
+  if (!player || !followPlayback.value || dirty.value) return
+  currentTime.value = player.currentTime
+  void locatePlayback(player.currentTime)
+}
+
+/** Find the next start, which bounds how long a server lookup stays valid. */
+async function nextPlaybackStart(time: number, generation: number, id: string): Promise<number | undefined> {
+  let low = 0
+  let high = Math.ceil(total.value / PAGE_SIZE) - 1
+  let next = Infinity
+  while (low <= high) {
+    const page = Math.floor((low + high) / 2)
+    const response = await api.segments.list(id, { ...listQuery(page * PAGE_SIZE), order: 'start' })
+    if (generation !== listGeneration || id !== projectId.value) return
+    const first = response.items[0]
+    const last = response.items.at(-1)
+    if (!first || !last) return next
+    if (first.start > time) {
+      next = Math.min(next, first.start)
+      high = page - 1
+    } else if (last.start <= time) low = page + 1
+    else return response.items.find((line) => line.start > time)?.start ?? next
+  }
+  return next
+}
+
+/** Find a skipped playback range without loading the entire transcript. */
+async function locatePlayback(time: number): Promise<void> {
+  if (locatingPlayback?.generation === listGeneration || total.value === 0) return
+  const generation = listGeneration
+  const request = ++playbackRequest
+  locatingPlayback = { generation, request }
+  const id = projectId.value
+  try {
+    const response = await api.segments.list(id, {
+      ...listQuery(0), at_time: time, order: 'start', desc: true, limit: 1,
+    })
+    if (generation !== listGeneration || id !== projectId.value) return
+    const active = response.items[0]
+    const nextStart = await nextPlaybackStart(time, generation, id)
+    if (nextStart === undefined) return
+    playbackWindow = { generation, from: time, until: Math.min(nextStart, active?.end ?? Infinity), active }
+    if (!active) return
+
+    // The list is ordered by ordinal and may be filtered, so its page cannot
+    // be inferred from the ordinal or from the start-sorted lookup's offset.
+    let low = 0
+    let high = Math.ceil(total.value / PAGE_SIZE) - 1
+    while (low <= high) {
+      const page = Math.floor((low + high) / 2)
+      await loadPage(page)
+      if (generation !== listGeneration || id !== projectId.value) return
+      const first = rows.value[page * PAGE_SIZE]
+      const last = rows.value[Math.min(total.value, (page + 1) * PAGE_SIZE) - 1]
+      if (!first || !last) return
+      if (active.ordinal < first.ordinal) high = page - 1
+      else if (active.ordinal > last.ordinal) low = page + 1
+      else {
+        if (currentTime.value >= active.start && currentTime.value < active.end) followLine(active)
+        return
+      }
+    }
+  } catch (cause) {
+    if (generation === listGeneration) listError.value = cause instanceof ApiError ? cause.message : String(cause)
+  } finally {
+    if (locatingPlayback?.request === request) locatingPlayback = null
+    if (generation === listGeneration && currentTime.value !== time && followPlayback.value && !dirty.value) {
+      onTimeUpdate()
+    }
   }
 }
 
@@ -413,6 +528,7 @@ function onKeyboard(event: KeyboardEvent): void {
 function onSegmentUpdated(event: ServerEvent): void {
   const updated = (event.data as { segment?: Segment }).segment
   if (!updated || event.project_id !== projectId.value) return
+  playbackWindow = null
   if (dirty.value && selected.value?.id === updated.id) return
   patchLine(updated)
 }
@@ -552,6 +668,7 @@ function previewLabel(value: EditorMedia | null): string {
             preload="metadata"
             class="size-full"
             @timeupdate="onTimeUpdate"
+            @seeked="onSeeked"
             @error="onMediaError"
           />
           <div v-else class="flex size-full flex-col items-center justify-center gap-3 px-8 text-center">

@@ -26,8 +26,8 @@ func TestMigrateCreatesSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if applied != 1 {
-		t.Errorf("applied %d migrations, want 1", applied)
+	if applied != 2 {
+		t.Errorf("applied %d migrations, want 2", applied)
 	}
 
 	want := []string{
@@ -48,8 +48,8 @@ func TestMigrateCreatesSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CurrentVersion: %v", err)
 	}
-	if version != 1 {
-		t.Errorf("schema version = %d, want 1", version)
+	if version != 2 {
+		t.Errorf("schema version = %d, want 2", version)
 	}
 }
 

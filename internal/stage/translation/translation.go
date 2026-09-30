@@ -17,6 +17,7 @@ import (
 	"github.com/AhsokaTano26/NikuCooker/internal/analysis"
 	"github.com/AhsokaTano26/NikuCooker/internal/config"
 	"github.com/AhsokaTano26/NikuCooker/internal/glossary"
+	"github.com/AhsokaTano26/NikuCooker/internal/segments"
 	"github.com/AhsokaTano26/NikuCooker/internal/stage"
 	"github.com/AhsokaTano26/NikuCooker/internal/subtitle"
 	translationcore "github.com/AhsokaTano26/NikuCooker/internal/translation"
@@ -67,7 +68,21 @@ func (s *Stage) Fingerprint(ctx context.Context, env *stage.Env) (map[string]str
 		return nil, err
 	}
 
-	fingerprint := map[string]string{"prompt": template.Version()}
+	fingerprint := map[string]string{"prompt": template.Version(), "project_style": env.Project.Style}
+
+	if env.Services.Lines != nil {
+		current, err := env.Services.Lines.CurrentLines(ctx, env.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if current != nil && segments.HasManualStructure(current, nil) {
+			digest, err := env.Services.Lines.LinesHash(ctx, env.ProjectID)
+			if err != nil {
+				return nil, err
+			}
+			fingerprint["editor_structure"] = digest
+		}
+	}
 
 	if env.Services.Glossary != nil {
 		entries, err := env.Services.Glossary.List(ctx, env.ProjectID, false)
@@ -89,6 +104,29 @@ func (s *Stage) Run(ctx context.Context, env *stage.Env) (*stage.Result, error) 
 	var set subtitle.Set
 	if err := env.ReadInput("segmentation", &set); err != nil {
 		return nil, fmt.Errorf("translation: %w", err)
+	}
+	if env.Services.Lines != nil {
+		current, err := env.Services.Lines.CurrentLines(ctx, env.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if current != nil && current.SourceLanguage == set.SourceLanguage && segments.HasManualStructure(current, &set) {
+			target := set.TargetLanguage
+			set = *current
+			set.TargetLanguage = target
+			set.Segments = append([]*subtitle.Segment(nil), current.Segments...)
+			for i, line := range set.Segments {
+				copy := *line
+				copy.ID = fmt.Sprintf("seg_%04d", i+1)
+				copy.Metadata = segments.MarkManualStructure(copy.Metadata)
+				if copy.TargetLanguage != target {
+					copy.TranslatedText = nil
+					copy.TranslationConfidence = nil
+				}
+				copy.TargetLanguage = target
+				set.Segments[i] = &copy
+			}
+		}
 	}
 	if len(set.Segments) == 0 {
 		return nil, errors.New("translation: there are no lines to translate")

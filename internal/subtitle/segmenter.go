@@ -17,8 +17,8 @@ type Options struct {
 	// waiting.
 	MaxDuration float64
 
-	// MaxCPS is the reading-speed ceiling, used to decide whether a line is too
-	// long *for its duration* rather than in absolute terms.
+	// MaxCPS is the reading-speed ceiling for timing correction after translation.
+	// A fast source prefix is not a linguistic boundary and must not force a cut.
 	MaxCPS float64
 
 	// MaxChars is the absolute line-length ceiling. Zero uses the language's
@@ -225,23 +225,26 @@ func split(words []flatWord, policy Language, opts Options, maxChars int) []line
 				flush("sentence")
 
 			case projected > opts.MaxDuration:
-				splitAtClause(&lines, &current, policy, opts, "max_duration")
+				splitAtClause(&lines, &current, word, policy, opts, maxChars, "max_duration")
 
 			case chars > maxChars:
-				splitAtClause(&lines, &current, policy, opts, "max_chars")
-
-			case exceedsCPS(current, word, opts):
-				flush("cps")
+				splitAtClause(&lines, &current, word, policy, opts, maxChars, "max_chars")
 			}
 		}
 
-		// A particle must not begin a line: it reads as a mistake, and it is
-		// the single most visible failure of naive segmentation.
+		// Reattach a lone particle only across a mechanical length/time cut.
+		// A single kana can also be the beginning of the next word (か / わいい),
+		// so this heuristic must never undo punctuation or a real pause.
 		if len(current) == 0 && len(lines) > 0 && policy.isStrandedParticle(word.Text) {
 			previous := &lines[len(lines)-1]
-			previous.words = append(previous.words, toWord(word))
-			previous.end = word.End
-			continue
+			lastText := previous.words[len(previous.words)-1].Text
+			softCut := previous.reason == "max_chars" || previous.reason == "max_duration"
+			continuous := opts.PauseMS <= 0 || word.Start-previous.end < pause
+			if softCut && continuous && !policy.endsClause(lastText) && !policy.endsSentence(lastText) {
+				previous.words = append(previous.words, toWord(word))
+				previous.end = word.End
+				continue
+			}
 		}
 
 		current = append(current, word)
@@ -260,9 +263,9 @@ func split(words []flatWord, policy Language, opts Options, maxChars int) []line
 // Cutting at a boundary is worth the extra search: a line that ends on 、 reads
 // as a deliberate break, while one that ends mid-phrase reads as a mistake,
 // even though both are on screen for the same time.
-func splitAtClause(lines *[]line, current *[]flatWord, policy Language, opts Options, reason string) {
+func splitAtClause(lines *[]line, current *[]flatWord, next flatWord, policy Language, opts Options, maxChars int, reason string) {
 	words := *current
-	if at := lastClauseBoundary(words, policy, opts); at > 0 {
+	if at := lastClauseBoundary(words, next, policy, opts, maxChars); at > 0 {
 		*lines = append(*lines, buildLine(words[:at], "clause"))
 		*current = append([]flatWord(nil), words[at:]...)
 		return
@@ -297,31 +300,12 @@ func runeCount(words []flatWord) int {
 	return total
 }
 
-// exceedsCPS reports whether adding a word would push the line past the reading
-// speed ceiling.
-//
-// This is a *source-text* estimate. The real check is against the translation,
-// which is not known yet — Chinese is usually shorter than Japanese, but not
-// always — so this is deliberately conservative: it splits a little too eagerly
-// rather than producing a line nobody can read.
-func exceedsCPS(current []flatWord, next flatWord, opts Options) bool {
-	if opts.MaxCPS <= 0 || len(current) == 0 {
-		return false
-	}
-	duration := next.End - current[0].Start
-	if duration <= 0 {
-		return false
-	}
-	chars := runeCount(current) + RuneCount(next.Text)
-	return float64(chars)/duration > opts.MaxCPS
-}
-
 // lastClauseBoundary finds where to cut when a line must be split.
 //
 // It returns the index *after* which to cut, or 0 when no clause boundary is
 // usable. A boundary is usable when the part before it is long enough to stand
 // on its own and the part after it is not left trivially short.
-func lastClauseBoundary(current []flatWord, policy Language, opts Options) int {
+func lastClauseBoundary(current []flatWord, next flatWord, policy Language, opts Options, maxChars int) int {
 	if len(current) < 2 {
 		return 0
 	}
@@ -332,11 +316,24 @@ func lastClauseBoundary(current []flatWord, policy Language, opts Options) int {
 		}
 
 		head := current[i-1].End - current[0].Start
-		tail := current[len(current)-1].End - current[i].Start
+		// The word that triggered this split will join the tail. Ignoring it
+		// rejects a good comma when only the next phrase's first character is
+		// already buffered, leaving that character stranded on the old cue.
+		tail := next.End - current[i].Start
 
 		// Both halves have to be worth showing. Cutting at a clause boundary
 		// that leaves one word on one side is worse than cutting in the middle.
 		if head < opts.MinDuration || tail < opts.MinDuration {
+			continue
+		}
+		if opts.MaxDuration > 0 && tail > opts.MaxDuration {
+			continue
+		}
+		// Do not strand a tiny prefix just to enforce the length ceiling. ASR
+		// sometimes supplies a whole long phrase as one timed word; its timing
+		// cannot honestly be divided here. Let translation/QC handle its length.
+		bufferedTail := current[len(current)-1].End - current[i].Start
+		if runeCount(current[i:])+RuneCount(next.Text) > maxChars && bufferedTail >= opts.MinDuration {
 			continue
 		}
 		return i
@@ -386,7 +383,10 @@ func mergeShort(lines []line, opts Options) []line {
 		out = append(out, current)
 	}
 
-	// hasHead cannot still be set: it is only set on the first line, and the
-	// guard above means a second line always exists to clear it.
+	// Even all the dialogue combined may be shorter than the minimum.
+	// Keep that final fragment rather than discarding its words.
+	if hasHead {
+		out = append(out, head)
+	}
 	return out
 }

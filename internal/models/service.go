@@ -357,10 +357,22 @@ func (s *Service) Download(ctx context.Context, id string, onProgress func(writt
 	if err != nil {
 		return err
 	}
+	// A mirror controls this listing. Validate every entry before fetching any
+	// payload, so a malicious entry cannot write outside the model directory.
+	for _, file := range files {
+		if err := validateModelFileName(file.Name); err != nil {
+			return err
+		}
+	}
 
-	destination := s.Dir(entry.Kind, entry.Name)
-	if err := os.MkdirAll(destination, 0o755); err != nil {
-		return fmt.Errorf("models: create %s: %w", destination, err)
+	root, err := os.OpenRoot(s.modelDir)
+	if err != nil {
+		return fmt.Errorf("models: open model root: %w", err)
+	}
+	defer root.Close()
+	destination := filepath.Join(string(entry.Kind), entry.Name)
+	if err := root.MkdirAll(destination, 0o755); err != nil {
+		return fmt.Errorf("models: create model directory: %w", err)
 	}
 
 	for _, file := range files {
@@ -370,7 +382,7 @@ func (s *Service) Download(ctx context.Context, id string, onProgress func(writt
 		}
 
 		target := filepath.Join(destination, filepath.FromSlash(file.Name))
-		written, err := client.DownloadFile(ctx, entry.Repo, file.Name, target, onProgress)
+		written, err := client.downloadFile(ctx, entry.Repo, file.Name, root, target, onProgress)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return err
@@ -382,7 +394,7 @@ func (s *Service) Download(ctx context.Context, id string, onProgress func(writt
 
 	// A model without weights is not a model, and saying so here is far cheaper
 	// than discovering it when a job fails to load.
-	if _, complete := s.measure(destination); !complete {
+	if _, complete := s.measure(s.Dir(entry.Kind, entry.Name)); !complete {
 		return fmt.Errorf("%w: %s has no model weights after downloading", ErrIncomplete, id)
 	}
 
@@ -391,6 +403,15 @@ func (s *Service) Download(ctx context.Context, id string, onProgress func(writt
 	}
 
 	s.log.Info("model ready", "id", id)
+	return nil
+}
+
+func validateModelFileName(name string) error {
+	file := strings.TrimSuffix(name, "/")
+	if file == "." || !fs.ValidPath(file) || strings.ContainsAny(file, `\:`) ||
+		strings.IndexFunc(file, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return fmt.Errorf("models: unsafe file path in model listing: %q", name)
+	}
 	return nil
 }
 

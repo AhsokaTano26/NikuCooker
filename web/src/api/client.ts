@@ -282,6 +282,9 @@ export interface ListSegmentsQuery {
   qc_severity?: string
   q?: string
   order?: 'ordinal' | 'start' | 'cps' | 'duration'
+  /** Only subtitles containing this playback time in seconds. */
+  at_time?: number
+  desc?: boolean
   include_qc?: boolean
 }
 

@@ -3,6 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useEventStore } from '@/stores/events'
+
 import ProjectDetailView from './ProjectDetailView.vue'
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   getOutputs: vi.fn(),
   getFiles: vi.fn(),
   startRun: vi.fn(),
+  cancelRun: vi.fn(),
 }))
 
 vi.mock('@/api/client', () => ({
@@ -28,7 +31,7 @@ vi.mock('@/api/client', () => ({
     run: {
       pipeline: mocks.getPipeline,
       start: mocks.startRun,
-      cancel: vi.fn(),
+      cancel: mocks.cancelRun,
       runStage: vi.fn(),
     },
   },
@@ -111,6 +114,47 @@ describe('completed project handoff', () => {
       logs: [],
     })
     mocks.startRun.mockReset().mockResolvedValue(completedPipeline)
+    mocks.cancelRun.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('settles live job state after completion events', async () => {
+    mocks.getPipeline.mockResolvedValue({ ...completedPipeline, job: { id: 'job-1', status: 'running', progress: 0 } })
+    const wrapper = await renderProject(0)
+    const handlers = new Map<string, (event: MessageEvent<string>) => void>()
+    const events = useEventStore()
+    events.useFactory(() => ({ addEventListener: (type, handler) => { handlers.set(type, handler) }, close() {} }))
+    events.connect()
+    handlers.get('stage.status')!(new MessageEvent('stage.status', { data: JSON.stringify({ seq: 1, type: 'stage.status', project_id: 'project-1', stage: 'asr', data: { status: 'completed', progress: 1 } }) }))
+    mocks.getPipeline.mockResolvedValue(completedPipeline)
+    handlers.get('job.status')!(new MessageEvent('job.status', { data: JSON.stringify({ seq: 2, type: 'job.status', project_id: 'project-1', job_id: 'job-1', data: { status: 'completed' } }) }))
+    await flushPromises()
+    expect(wrapper.text()).toContain('任务已完成')
+    expect(wrapper.get('[data-test="generate-final-outputs"]').attributes('disabled')).toBeUndefined()
+    events.disconnect()
+    wrapper.unmount()
+  })
+
+  it('offers cancellation while a started job is still pending', async () => {
+    const wrapper = await renderProject(0)
+    mocks.startRun.mockResolvedValue({ ...completedPipeline, job: { id: 'job-2', status: 'pending', progress: 0 } })
+    await wrapper.get('[data-test="rerun-project"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('button').some((button) => button.text() === '取消')).toBe(true)
+    expect(wrapper.get('[data-test="generate-final-outputs"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('replaces live state after cancel rather than retaining a running job', async () => {
+    const wrapper = await renderProject(0)
+    mocks.startRun.mockResolvedValue({ ...completedPipeline, job: { id: 'job-2', status: 'running', progress: 0 } })
+    await wrapper.get('[data-test="rerun-project"]').trigger('click')
+    await flushPromises()
+    mocks.getPipeline.mockResolvedValue({ ...completedPipeline, job: { id: 'job-2', status: 'cancelled', progress: 0 } })
+    await wrapper.findAll('button').find((button) => button.text() === '取消')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('任务状态：cancelled')
+    expect(wrapper.get('[data-test="generate-final-outputs"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
   })
 
   it('puts downloads and the review handoff directly after progress', async () => {

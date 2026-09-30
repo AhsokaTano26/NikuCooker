@@ -282,10 +282,15 @@ func (r *Repository) mergePair(ctx context.Context, projectID, firstID, secondID
 	// again. A line merged without them could never be split back.
 	merged.Words = append(append([]subtitle.WordTimestamp(nil), first.Words...), second.Words...)
 	merged.SourceText = subtitle.TextOf(merged.Words)
-	if merged.SourceText == "" {
-		// Neither half had timings, so the text is joined directly. Not
-		// ideal, but better than losing one of the two.
-		merged.SourceText = strings.TrimSpace(first.SourceText + second.SourceText)
+	if len(first.Words) == 0 || len(second.Words) == 0 {
+		// Partial timings omit the untimed half's text. Keep both source texts,
+		// and do not offer a subsequent split on an incomplete word stream.
+		merged.Words = nil
+		left, right := strings.TrimSpace(first.SourceText), strings.TrimSpace(second.SourceText)
+		merged.SourceText = left + right
+		if needsSeparator(left, right) {
+			merged.SourceText = left + " " + right
+		}
 	}
 
 	merged.TranslatedText = joinTranslations(first.TranslatedText, second.TranslatedText)
@@ -417,6 +422,7 @@ func (r *Repository) splice(ctx context.Context, projectID string, ordinal, repl
 
 	next := ordinal
 	for _, record := range append(append([]Record(nil), replacement...), tail...) {
+		record.Metadata = structureMetadata(record.Metadata)
 		if err := insertRecord(ctx, statement, projectID, next, record, now); err != nil {
 			return err
 		}

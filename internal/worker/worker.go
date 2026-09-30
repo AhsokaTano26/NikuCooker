@@ -436,7 +436,7 @@ func (w *Worker) Call(ctx context.Context, method string, params any, onProgress
 		w.mu.Unlock()
 	}()
 
-	if err := w.writer.WriteMessage(protocol.Request{
+	if err := w.sendRequest(ctx, protocol.Request{
 		V: protocol.Version, ID: id, Method: method, Params: params,
 	}); err != nil {
 		return nil, fmt.Errorf("worker: send %s: %w", method, err)
@@ -474,23 +474,67 @@ func (w *Worker) Call(ctx context.Context, method string, params any, onProgress
 				// Stop waiting, but do not leave the worker running the work:
 				// a stalled request that is still consuming the CPU is worse
 				// than one that is abandoned.
-				_ = w.Cancel(context.WithoutCancel(ctx), id)
+				w.stopUnresponsiveCall(ctx, method, id)
 				return nil, fmt.Errorf("%w: %s produced no progress for %s", ErrStalled, method, stall)
 			}
 
 		case <-absolute:
-			_ = w.Cancel(context.WithoutCancel(ctx), id)
+			w.stopUnresponsiveCall(ctx, method, id)
 			return nil, fmt.Errorf("%w: %s did not answer within 30s", ErrStalled, method)
 
 		case <-ctx.Done():
 			// Best effort: the caller is going away, so a failure to send is
 			// not actionable here.
-			_ = w.Cancel(context.WithoutCancel(ctx), id)
+			w.stopUnresponsiveCall(ctx, method, id)
 			return nil, ctx.Err()
 
 		case <-w.exited:
 			return nil, fmt.Errorf("%w (request %s)\n%s", ErrCrashed, id, strings.Join(w.stderr.Lines(), "\n"))
 		}
+	}
+}
+
+// A pipe write can block when the worker stops reading stdin. Deadlines must
+// cover sending the frame as well as waiting for its response.
+func (w *Worker) sendRequest(ctx context.Context, request protocol.Request) error {
+	done := make(chan error, 1)
+	go func() { done <- w.writer.WriteMessage(request) }()
+	timeout := w.stallTimeoutFor(request.Method)
+	if protocol.IsControlMethod(request.Method) {
+		timeout = 30 * time.Second
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		_ = w.Kill()
+		return ctx.Err()
+	case <-timer.C:
+		_ = w.Kill()
+		return fmt.Errorf("%w: could not send %s within %s", ErrStalled, request.Method, timeout)
+	case <-w.exited:
+		return ErrCrashed
+	}
+}
+
+// stopUnresponsiveCall never cancels a control request through another control
+// request. A worker that cannot acknowledge cancellation is terminated, so the
+// pool cannot hand a still-running request to its next caller.
+func (w *Worker) stopUnresponsiveCall(ctx context.Context, method, id string) {
+	if protocol.IsControlMethod(method) {
+		_ = w.Kill()
+		return
+	}
+	timeout := w.cfg.ShutdownTimeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	if err := w.Cancel(cancelCtx, id); err != nil {
+		_ = w.Kill()
 	}
 }
 
@@ -542,6 +586,16 @@ func (w *Worker) Cancel(ctx context.Context, targetID string) error {
 		if err := json.Unmarshal(raw, &result); err != nil {
 			return fmt.Errorf("worker: decode cancel result: %w", err)
 		}
+	}
+	// Some workers acknowledge the cancel after a bounded settling wait even
+	// when native inference is still running. Only the target's terminal event
+	// proves that its resources can be handed to another pooled request.
+	w.mu.Lock()
+	_, pending := w.pending[targetID]
+	w.mu.Unlock()
+	if pending {
+		_ = w.Kill()
+		return fmt.Errorf("%w: cancellation was acknowledged before request %s settled", ErrStalled, targetID)
 	}
 	return nil
 }

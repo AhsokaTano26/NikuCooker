@@ -32,7 +32,7 @@ func New() *Stage { return &Stage{} }
 func (s *Stage) Spec() stage.Spec {
 	return stage.Spec{
 		Name:    "segmentation",
-		Version: "1",
+		Version: "2",
 		// Only the transcript. The audio is of no use here — the word timings
 		// carry everything this stage needs — and declaring a dependency that is
 		// never read would only widen the cache key.
@@ -44,14 +44,16 @@ func (s *Stage) Spec() stage.Spec {
 // ConfigSubtree returns the line-breaking settings.
 func (s *Stage) ConfigSubtree(cfg *config.Config) any { return cfg.Subtitle }
 
-// Fingerprint returns nothing.
+// Fingerprint includes the project languages used to construct the set.
 //
 // Splitting is a pure function of the transcript and the configuration, and both
 // are already in the key: the transcript through the artifact dependency, the
-// configuration through ConfigSubtree. Adding a fingerprint here would put the
-// same information in twice and risk the two disagreeing.
-func (s *Stage) Fingerprint(context.Context, *stage.Env) (map[string]string, error) {
-	return nil, nil
+// configuration through ConfigSubtree. Project languages are separate inputs.
+func (s *Stage) Fingerprint(_ context.Context, env *stage.Env) (map[string]string, error) {
+	return map[string]string{
+		"source_language": env.Project.SourceLanguage,
+		"target_language": env.Project.TargetLanguage,
+	}, nil
 }
 
 // Run splits the transcript.

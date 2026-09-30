@@ -31,6 +31,17 @@ describe('workbench timeline helpers', () => {
     expect(findActiveSegmentIndex(lines, 6)).toBe(-1)
   })
 
+  it('finds a long containing interval after newer shorter intervals end', () => {
+    const lines = [segment(0, 20), segment(2, 3), segment(4, 5)]
+    expect(findActiveSegmentIndex(lines, 10)).toBe(0)
+  })
+
+  it('prefers the most recent start among overlapping active lines', () => {
+    const lines = [segment(0, 20), segment(2, 10), segment(4, 5)]
+    expect(findActiveSegmentIndex(lines, 4.5)).toBe(2)
+    expect(findActiveSegmentIndex(lines, 5)).toBe(1)
+  })
+
   it('uses completed stages plus only the running stage real fraction', () => {
     const view = {
       project_id: 'p',

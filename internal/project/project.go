@@ -26,6 +26,9 @@ import (
 // ErrNotFound reports a project that does not exist.
 var ErrNotFound = errors.New("project: not found")
 
+// ErrInUse prevents a different core process from deleting an active project.
+var ErrInUse = errors.New("project: a job is still active")
+
 // Status is a project's lifecycle state.
 type Status string
 
@@ -273,11 +276,8 @@ func (s *Service) List(ctx context.Context, q ListQuery) ([]*Project, int, error
 
 // IdleSince returns the projects nothing has touched for a period.
 //
-// "Touched" means created, edited or run, and the third is the one that needs
-// care: running a project does not write its row, so `updated_at` alone would
-// call a project idle that was run this morning because it was created last
-// year. The most recent run is read from the jobs table, which has an index for
-// exactly this lookup.
+// Activity includes subtitle edits, glossary changes, review resolutions and
+// the latest job activity. These operations need not update the project row.
 //
 // A project whose newest run is still going is not filtered out here — this
 // asks a question about timestamps, and whether something is running right now
@@ -287,10 +287,7 @@ func (s *Service) IdleSince(ctx context.Context, idle time.Duration) ([]*Project
 		SELECT p.id, p.name, p.source_path, p.source_language, p.target_language,
 		       p.style, p.status, p.config_json, p.created_at, p.updated_at
 		FROM projects p
-		LEFT JOIN (
-			SELECT project_id, MAX(created_at) AS last_run FROM jobs GROUP BY project_id
-		) j ON j.project_id = p.id
-		WHERE MAX(p.updated_at, COALESCE(j.last_run, '')) < ?
+		WHERE ` + lastActivitySQL + ` < ?
 		ORDER BY p.updated_at`
 
 	cutoff := time.Now().Add(-idle).UTC().Format(time.RFC3339Nano)
@@ -324,6 +321,43 @@ func (s *Service) IdleSince(ctx context.Context, idle time.Duration) ([]*Project
 	return out, rows.Err()
 }
 
+// lastActivitySQL uses the alias p in both listing and conditional deletion so
+// their definition of idle cannot drift. Every nullable timestamp is reduced
+// to an empty string before comparison.
+const lastActivitySQL = `MAX(
+	p.updated_at,
+	COALESCE((SELECT MAX(MAX(created_at, COALESCE(started_at, ''), COALESCE(finished_at, ''), COALESCE(heartbeat_at, '')))
+		FROM jobs WHERE project_id = p.id), ''),
+	COALESCE((SELECT MAX(updated_at) FROM segments WHERE project_id = p.id), ''),
+	COALESCE((SELECT MAX(updated_at) FROM glossaries WHERE project_id = p.id), ''),
+	COALESCE((SELECT MAX(resolved_at) FROM qc_results WHERE project_id = p.id), '')
+)`
+
+const noActiveJobSQL = `NOT EXISTS (SELECT 1 FROM jobs
+	WHERE project_id = p.id AND status IN ('pending', 'running', 'paused'))`
+
+// DeleteIfIdle rechecks activity in the deletion statement. An edit saved after
+// the maintenance listing therefore protects the project from this sweep.
+func (s *Service) DeleteIfIdle(ctx context.Context, id string, idle time.Duration) (bool, error) {
+	if err := validateID(id); err != nil {
+		return false, err
+	}
+	cutoff := time.Now().Add(-idle).UTC().Format(time.RFC3339Nano)
+	result, err := s.db.Write.ExecContext(ctx,
+		`DELETE FROM projects AS p WHERE p.id = ? AND `+lastActivitySQL+` < ? AND `+noActiveJobSQL, id, cutoff)
+	if err != nil {
+		return false, fmt.Errorf("project: delete idle %s: %w", id, err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil || count == 0 {
+		return false, err
+	}
+	if err := os.RemoveAll(Dir(s.dataDir, id)); err != nil {
+		return true, fmt.Errorf("project: remove idle directory for %s: %w", id, err)
+	}
+	return true, nil
+}
+
 // Delete removes a project.
 //
 // Files are removed only when the caller explicitly asks. The safe default is
@@ -335,8 +369,20 @@ func (s *Service) Delete(ctx context.Context, id string, deleteFiles bool) error
 		return err
 	}
 
-	if _, err := s.db.Write.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, id); err != nil {
+	result, err := s.db.Write.ExecContext(ctx,
+		`DELETE FROM projects AS p WHERE p.id = ? AND `+noActiveJobSQL, id)
+	if err != nil {
 		return fmt.Errorf("project: delete %s: %w", id, err)
+	}
+	deleted, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("project: delete count %s: %w", id, err)
+	}
+	if deleted == 0 {
+		if _, err := s.Get(ctx, id); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: %s", ErrInUse, id)
 	}
 
 	if deleteFiles {

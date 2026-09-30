@@ -219,7 +219,17 @@ func (s *Store) Begin(in KeyInputs) (*Writer, error) {
 		return nil, err
 	}
 
-	id := IDForKey(key)
+	id := IDForProjectKey(s.projectID, key)
+	// Keep old IDs for ready and failed rows alike: stages and segments may
+	// already refer to them, and a forced run must replace the same directory.
+	var existingID string
+	err = s.db.Read.QueryRowContext(context.Background(),
+		`SELECT id FROM artifacts WHERE project_id = ? AND key = ?`, s.projectID, key).Scan(&existingID)
+	if err == nil {
+		id = existingID
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("artifact: resolve existing identity: %w", err)
+	}
 	stageDir := s.stageDir(in.Stage)
 	if err := os.MkdirAll(stageDir, 0o755); err != nil {
 		return nil, fmt.Errorf("artifact: create stage directory %s: %w", stageDir, err)

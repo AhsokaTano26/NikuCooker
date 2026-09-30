@@ -30,20 +30,16 @@ import (
 // run that failed inside a goroutine would reach the user as a job that
 // mysteriously did nothing.
 func (a *App) Start(ctx context.Context, opts RunOptions) (*RunResult, error) {
-	prepared, err := a.prepare(ctx, opts)
+	prepared, jobCtx, err := a.prepareExecution(ctx, context.WithoutCancel(ctx), opts)
 	if err != nil {
 		return nil, err
 	}
 
-	jobCtx, err := a.Scheduler.Begin(context.WithoutCancel(ctx), prepared.ProjectID, prepared.JobID)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := a.Jobs.Create(ctx, jobFor(prepared.JobID, prepared.ProjectID, opts)); err != nil {
+	if err := a.Jobs.CreateOwned(ctx, jobFor(prepared.JobID, prepared.ProjectID, opts)); err != nil {
 		a.Scheduler.Finish(prepared.ProjectID)
 		return nil, err
 	}
+	a.sweepExecutionTemps(prepared.ProjectID)
 
 	go a.execute(jobCtx, prepared, opts)
 
@@ -78,6 +74,46 @@ type prepared struct {
 	options   pipeline.Options
 }
 
+// prepareExecution claims the project before touching its files. Planning and
+// cleanup must not disturb an execution that already owns this project.
+func (a *App) prepareExecution(ctx, executionCtx context.Context, opts RunOptions) (*prepared, context.Context, error) {
+	if opts.ProjectID == "" {
+		return nil, nil, errors.New("app: no project was named")
+	}
+	if opts.JobID == "" {
+		opts.JobID = "job_" + uuid.Must(uuid.NewV7()).String()
+	}
+	jobCtx, err := a.Scheduler.Begin(executionCtx, opts.ProjectID, opts.JobID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := a.recoverInterruptedJobs(ctx, opts.ProjectID); err != nil {
+		a.Scheduler.Finish(opts.ProjectID)
+		return nil, nil, err
+	}
+	active, err := a.hasActiveJob(ctx, opts.ProjectID)
+	if err != nil {
+		a.Scheduler.Finish(opts.ProjectID)
+		return nil, nil, err
+	}
+	if active {
+		a.Scheduler.Finish(opts.ProjectID)
+		return nil, nil, jobs.ErrAlreadyRunning
+	}
+	work, err := a.prepare(ctx, opts)
+	if err != nil {
+		a.Scheduler.Finish(opts.ProjectID)
+		return nil, nil, err
+	}
+	return work, jobCtx, nil
+}
+
+func (a *App) sweepExecutionTemps(projectID string) {
+	if _, err := a.Artifacts.For(projectID).SweepTempDirectories(); err != nil {
+		a.log.Warn("could not sweep abandoned temporary directories", "error", err)
+	}
+}
+
 // prepare validates and plans a run without starting one.
 func (a *App) prepare(ctx context.Context, opts RunOptions) (*prepared, error) {
 	if opts.ProjectID == "" {
@@ -100,9 +136,6 @@ func (a *App) prepare(ctx context.Context, opts RunOptions) (*prepared, error) {
 	}
 
 	store := a.Artifacts.For(prj.ID)
-	if _, err := store.SweepTempDirectories(); err != nil {
-		a.log.Warn("could not sweep abandoned temporary directories", "error", err)
-	}
 
 	sourcePath, err := a.sourcePath(prj)
 	if err != nil {

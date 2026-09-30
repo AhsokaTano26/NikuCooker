@@ -89,18 +89,22 @@ func TestTextKeepsLatinSpacing(t *testing.T) {
 	}
 }
 
-// A line must never begin with a stranded particle: it is the most visible
-// failure of naive segmentation.
-func TestNeverStartsALineWithAParticle(t *testing.T) {
-	lines := buildOne(t, asr(0, 6, "私は それが 好きです",
-		word(0.0, 1.1, "私は"),
-		word(1.1, 2.2, "それが"), // ends the line; "が" in the next word must not start one
-		word(3.0, 4.1, "が"),
-		word(4.1, 5.2, "好きです"),
-	))
+// Across a mechanical length cut, keep a lone particle with its preceding word.
+// Real punctuation and pauses are protected by separate regression tests.
+func TestKeepsParticleWithPreviousWordOnSoftLimit(t *testing.T) {
+	opts := DefaultOptions()
+	opts.MaxChars = 1
+	lines, err := Build([]protocol.ASRSegment{asr(0, 3.4, "私は好きです",
+		word(0.0, 1.1, "私"),
+		word(1.1, 2.2, "は"),
+		word(2.2, 3.4, "好きです"),
+	)}, "ja", "zh", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	for _, line := range lines {
-		if strings.HasPrefix(line.SourceText, "が") {
+		if strings.HasPrefix(line.SourceText, "は") {
 			t.Fatalf("line %s starts with a stranded particle: %q", line.ID, line.SourceText)
 		}
 	}
@@ -218,12 +222,12 @@ func TestEmptyInputProducesNothing(t *testing.T) {
 // Full-width and half-width terminators both end sentences; Whisper emits both
 // depending on the language hint.
 func TestSentenceEndersAcceptBothWidths(t *testing.T) {
-	for _, text := range []string{"です。", "です！", "です?", "です」", "です。」"} {
+	for _, text := range []string{"です。", "です！", "です?", "です。」", "です。』）」"} {
 		if !ForLanguage("ja").endsSentence(text) {
 			t.Fatalf("%q should end a sentence", text)
 		}
 	}
-	for _, text := range []string{"です、", "です", "ですね"} {
+	for _, text := range []string{"です、", "です", "ですね", "です」", "「明日」", "（明日）"} {
 		if ForLanguage("ja").endsSentence(text) {
 			t.Fatalf("%q should not end a sentence", text)
 		}
